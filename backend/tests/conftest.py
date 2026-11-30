@@ -1,0 +1,71 @@
+import os
+
+# Must be set before the app is imported
+os.environ["DATABASE_URL"] = "sqlite:///:memory:"
+os.environ["SCHEDULER_ENABLED"] = "false"
+os.environ["OTP_DEV_MODE"] = "true"
+os.environ["NOTIFY_MODE"] = "console"
+os.environ["WEBHOOK_SECRET"] = "test-secret"
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from app.database import Base, get_db
+from app.main import app
+
+engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+TestingSession = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+
+
+@pytest.fixture()
+def db():
+    Base.metadata.drop_all(engine)
+    Base.metadata.create_all(engine)
+    session = TestingSession()
+    yield session
+    session.close()
+
+
+@pytest.fixture()
+def client(db):
+    def _get_db():
+        s = TestingSession()
+        try:
+            yield s
+        finally:
+            s.close()
+
+    app.dependency_overrides[get_db] = _get_db
+    yield TestClient(app)
+    app.dependency_overrides.clear()
+
+
+def login(client: TestClient, phone: str, name: str | None = None) -> dict:
+    otp = client.post("/auth/request-otp", json={"phone": phone}).json()["dev_otp"]
+    res = client.post("/auth/verify-otp", json={"phone": phone, "code": otp, "name": name})
+    assert res.status_code == 200, res.text
+    data = res.json()
+    data["headers"] = {"Authorization": f"Bearer {data['access_token']}"}
+    return data
+
+
+@pytest.fixture()
+def family(client):
+    return login(client, "9876500001", "Priya")
+
+
+@pytest.fixture()
+def elder(client, family):
+    res = client.post("/elders", headers=family["headers"], json={
+        "name": "Amma", "phone": "9876500002", "relation": "daughter",
+        "checkin_deadline": "10:00",
+        "contacts": [
+            {"name": "Priya", "phone": "9876500001", "priority": 1},
+            {"name": "Ravi", "phone": "9876500003", "priority": 2},
+        ],
+    })
+    assert res.status_code == 201, res.text
+    return res.json()

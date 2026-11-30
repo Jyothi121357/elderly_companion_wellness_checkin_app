@@ -1,0 +1,225 @@
+"""Request / response schemas."""
+import re
+from datetime import date, datetime, time
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from app.models import AlertStatus, AlertType, CheckInMethod, Mood, UserRole
+
+PHONE_RE = re.compile(r"^\+\d{10,15}$")
+SUPPORTED_LANGUAGES = {"en", "kn", "hi", "ta", "te", "ml", "mr", "bn"}
+
+
+def normalize_phone(value: str) -> str:
+    """Normalise to E.164. Bare 10-digit numbers are treated as Indian (+91)."""
+    cleaned = re.sub(r"[\s\-()]", "", value or "")
+    if cleaned.startswith("00"):
+        cleaned = "+" + cleaned[2:]
+    if re.fullmatch(r"\d{10}", cleaned):
+        cleaned = "+91" + cleaned
+    elif re.fullmatch(r"91\d{10}", cleaned):
+        cleaned = "+" + cleaned
+    if not PHONE_RE.fullmatch(cleaned):
+        raise ValueError("Invalid phone number. Use a 10-digit Indian number or +<country code><number>.")
+    return cleaned
+
+
+class PhoneModel(BaseModel):
+    phone: str
+
+    @field_validator("phone")
+    @classmethod
+    def _phone(cls, v: str) -> str:
+        return normalize_phone(v)
+
+
+# ---------- Auth ----------
+class OtpRequest(PhoneModel):
+    pass
+
+
+class OtpRequestResponse(BaseModel):
+    message: str
+    expires_in_seconds: int
+    dev_otp: str | None = None  # only populated when OTP_DEV_MODE=true
+
+
+class OtpVerify(PhoneModel):
+    code: str = Field(min_length=4, max_length=8)
+    name: str | None = Field(default=None, max_length=100)
+
+
+class UserOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    phone: str
+    name: str | None
+    role: UserRole
+    language: str
+
+
+class TokenResponse(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    user: UserOut
+    elder_id: int | None = None  # set when the user is an elder
+
+
+# ---------- Elders & contacts ----------
+class ContactIn(PhoneModel):
+    name: str = Field(min_length=1, max_length=100)
+    relation: str | None = Field(default=None, max_length=50)
+    priority: int = Field(default=1, ge=1, le=10)
+    whatsapp_enabled: bool = True
+
+
+class ContactOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    name: str
+    phone: str
+    relation: str | None
+    priority: int
+    whatsapp_enabled: bool
+
+
+def _validate_tz(v: str) -> str:
+    try:
+        ZoneInfo(v)
+    except (ZoneInfoNotFoundError, ValueError) as exc:
+        raise ValueError(f"Unknown timezone: {v}") from exc
+    return v
+
+
+def _validate_lang(v: str) -> str:
+    if v not in SUPPORTED_LANGUAGES:
+        raise ValueError(f"Unsupported language. Choose from {sorted(SUPPORTED_LANGUAGES)}")
+    return v
+
+
+class ElderCreate(PhoneModel):
+    name: str = Field(min_length=1, max_length=100)
+    language: str = "en"
+    timezone: str = "Asia/Kolkata"
+    checkin_deadline: time = time(10, 0)
+    relation: str | None = Field(default=None, max_length=50, description="Your relation to the elder")
+    contacts: list[ContactIn] = Field(default_factory=list)
+
+    @field_validator("timezone")
+    @classmethod
+    def _tz(cls, v: str) -> str:
+        return _validate_tz(v)
+
+    @field_validator("language")
+    @classmethod
+    def _lang(cls, v: str) -> str:
+        return _validate_lang(v)
+
+
+class ElderUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+    language: str | None = None
+    timezone: str | None = None
+    checkin_deadline: time | None = None
+    is_active: bool | None = None
+
+    @field_validator("timezone")
+    @classmethod
+    def _tz(cls, v: str | None) -> str | None:
+        return None if v is None else _validate_tz(v)
+
+    @field_validator("language")
+    @classmethod
+    def _lang(cls, v: str | None) -> str | None:
+        return None if v is None else _validate_lang(v)
+
+
+class ElderOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    name: str
+    phone: str
+    language: str
+    timezone: str
+    checkin_deadline: time
+    is_active: bool
+    has_app: bool = False
+    contacts: list[ContactOut] = []
+
+
+# ---------- Check-ins ----------
+class CheckInCreate(BaseModel):
+    method: CheckInMethod = CheckInMethod.app
+    mood: Mood | None = None
+    slept_well: bool | None = None
+    pain: bool | None = None
+    note: str | None = Field(default=None, max_length=1000)
+
+
+class CheckInOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    elder_id: int
+    created_at: datetime
+    local_date: date
+    method: CheckInMethod
+    mood: Mood | None
+    slept_well: bool | None
+    pain: bool | None
+    note: str | None
+
+
+# ---------- Alerts ----------
+class LocationIn(BaseModel):
+    latitude: float | None = Field(default=None, ge=-90, le=90)
+    longitude: float | None = Field(default=None, ge=-180, le=180)
+
+
+class AlertEventOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    contact_id: int | None
+    channel: str
+    recipient: str
+    success: bool
+    detail: str | None
+    created_at: datetime
+
+
+class AlertOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    elder_id: int
+    type: AlertType
+    status: AlertStatus
+    local_date: date | None
+    escalation_level: int
+    latitude: float | None
+    longitude: float | None
+    message: str | None
+    created_at: datetime
+    acknowledged_at: datetime | None
+    resolved_at: datetime | None
+    resolution_note: str | None
+    events: list[AlertEventOut] = []
+
+
+class ResolveIn(BaseModel):
+    note: str | None = Field(default=None, max_length=500)
+
+
+class ElderStatus(BaseModel):
+    elder_id: int
+    local_date: date
+    checkin_deadline: time
+    checked_in_today: bool
+    deadline_passed: bool
+    last_checkin: CheckInOut | None
+    open_alerts: list[AlertOut]
+
+
+# ---------- Webhooks ----------
+class IvrCheckIn(PhoneModel):
+    digit: str | None = Field(default="1", max_length=2, description="Key pressed on the IVR call")
+    method: CheckInMethod = CheckInMethod.ivr

@@ -1,0 +1,61 @@
+"""App entry point.  Run with:  uvicorn app.main:app --reload"""
+import logging
+from contextlib import asynccontextmanager
+
+from pathlib import Path
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import RedirectResponse
+from fastapi.staticfiles import StaticFiles
+
+from app.config import get_settings
+from app.database import Base, engine
+from app.routers import alerts, auth, checkins, elders, webhooks
+from app.services.scheduler import start_scheduler, stop_scheduler
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+logging.getLogger("apscheduler").setLevel(logging.WARNING)  # hide the every-minute job logs
+settings = get_settings()
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    if settings.environment == "production":
+        if settings.jwt_secret.startswith("dev-only") or settings.webhook_secret.startswith("change-me"):
+            raise RuntimeError("Set JWT_SECRET and WEBHOOK_SECRET before running in production")
+        if settings.otp_dev_mode:
+            raise RuntimeError("OTP_DEV_MODE must be false in production")
+    # Creates tables on startup. Switch to Alembic migrations before production.
+    Base.metadata.create_all(bind=engine)
+    if settings.scheduler_enabled:
+        start_scheduler()
+    yield
+    stop_scheduler()
+
+
+app = FastAPI(title=settings.app_name, version="0.3.0", lifespan=lifespan)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[o.strip() for o in settings.cors_origins.split(",")],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+for r in (auth.router, elders.router, checkins.router, alerts.router, webhooks.router):
+    app.include_router(r)
+
+
+@app.get("/health", tags=["system"])
+def health():
+    return {"status": "ok", "environment": settings.environment}
+
+
+# Web app (login, elder screen, family dashboard) served at /app
+app.mount("/app", StaticFiles(directory=Path(__file__).parent / "static", html=True), name="web")
+
+
+@app.get("/", include_in_schema=False)
+def home():
+    return RedirectResponse("/app/")

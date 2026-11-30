@@ -1,0 +1,21 @@
+# Python
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Secrets & local data
+.env
+*.db
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Flutter / Node (later phases)
+mobile_app/build/
+mobile_app/.dart_tool/
+web_dashboard/node_modules/
+web_dashboard/.next/
