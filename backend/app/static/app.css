@@ -834,3 +834,73 @@ details.add form {
     transform: scaleX(1);
   }
 }
+
+/* ---------- Medicines ---------- */
+.meds {
+  width: 100%;
+  max-width: 34rem;
+  margin-top: 2rem;
+  text-align: left;
+}
+
+.meds h2 {
+  margin-bottom: 0.8rem;
+}
+
+.dose-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.dose {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.8rem 1rem;
+  background: var(--surface);
+  border-radius: 12px;
+}
+
+.dose+.dose {
+  margin-top: 0.5rem;
+}
+
+.panel .dose {
+  padding: 0.7rem 0;
+  background: none;
+  border-radius: 0;
+}
+
+.panel .dose+.dose {
+  margin-top: 0;
+  border-top: 1px solid var(--line);
+}
+
+.dose-time {
+  font-weight: 700;
+  min-width: 5rem;
+}
+
+.dose-what {
+  flex: 1;
+}
+
+.dose-what small {
+  display: block;
+  color: var(--muted);
+}
+
+.dose-status {
+  font-weight: 700;
+  color: var(--muted);
+  font-size: 0.95rem;
+}
+
+.dose.taken .dose-status {
+  color: var(--tulsi);
+}
+
+.dose.missed .dose-status {
+  color: var(--sos);
+}
