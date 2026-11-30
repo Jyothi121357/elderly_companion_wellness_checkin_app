@@ -11,6 +11,8 @@ from apscheduler.schedulers.background import BackgroundScheduler
 from app.config import get_settings
 from app.database import SessionLocal
 from app.services.escalation import run_escalation_cycle
+from app.services.medicines import run_medicine_cycle
+from app.services.wellbeing import run_wellbeing_cycle
 
 logger = logging.getLogger("scheduler")
 _scheduler: BackgroundScheduler | None = None
@@ -20,6 +22,8 @@ def _job() -> None:
     db = SessionLocal()
     try:
         run_escalation_cycle(db)
+        run_medicine_cycle(db)
+        run_wellbeing_cycle(db)
     finally:
         db.close()
 

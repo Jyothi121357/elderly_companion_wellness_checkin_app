@@ -103,7 +103,7 @@ function renderLogin() {
             <li><b>11:00</b><span>Next contact is alerted, until someone responds</span></li>
           </ol>
         </div>
-        <p class="muted" style="color:#fff;opacity:.75">Works on any phone, including a press-1 call.</p>
+        <p class="muted">Works on any phone, including a press-1 call.</p>
       </div>
       <div class="login-form">
         <h2>Log in</h2>
@@ -526,8 +526,11 @@ function renderContacts(elder) {
   document.getElementById("addContact").addEventListener("submit", async e => {
     e.preventDefault();
     try {
-      await api(`/elders/${elder.id}/contacts`, { method: "POST", body: {
-        name: val("cName").trim(), phone: val("cPhone"), relation: val("cRel").trim() || null, priority: Number(val("cPrio")) || 1 } });
+      await api(`/elders/${elder.id}/contacts`, {
+        method: "POST", body: {
+          name: val("cName").trim(), phone: val("cPhone"), relation: val("cRel").trim() || null, priority: Number(val("cPrio")) || 1
+        }
+      });
       toast("Contact added.");
       refreshFamily(elder.id, true);
     } catch (err) { toast(err.message, true); }
@@ -585,11 +588,13 @@ function renderSetup() {
   document.getElementById("setupForm").addEventListener("submit", async e => {
     e.preventDefault();
     try {
-      const elder = await api("/elders", { method: "POST", body: {
-        name: val("eName").trim(), phone: val("ePhone"), relation: val("eRel").trim() || null,
-        checkin_deadline: val("eTime"), language: val("eLang"),
-        contacts: [{ name: user.name || "Me", phone: user.phone, priority: 1, relation: val("eRel").trim() || null }],
-      } });
+      const elder = await api("/elders", {
+        method: "POST", body: {
+          name: val("eName").trim(), phone: val("ePhone"), relation: val("eRel").trim() || null,
+          checkin_deadline: val("eTime"), language: val("eLang"),
+          contacts: [{ name: user.name || "Me", phone: user.phone, priority: 1, relation: val("eRel").trim() || null }],
+        }
+      });
       store.set("selectedElder", elder.id);
       toast(`${elder.name} added.`);
       renderFamily();

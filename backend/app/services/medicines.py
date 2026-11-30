@@ -1,0 +1,84 @@
+"""Today's medicine schedule, reminders, and marking missed doses."""
+import logging
+from datetime import datetime, timedelta
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.config import get_settings
+from app.models import Elder, Medicine, MedicineLog, MedicineLogStatus, utcnow
+from app.schemas import DoseOut
+from app.services import notifications as n
+from app.services.escalation import elder_local_now
+
+logger = logging.getLogger("medicines")
+
+
+def todays_doses(db: Session, elder: Elder, now_utc: datetime | None = None) -> list[DoseOut]:
+    """Every dose due today, with its status: taken, missed, due (time has come) or upcoming."""
+    local_now = elder_local_now(elder, now_utc or utcnow())
+    today = local_now.date()
+    medicines = db.scalars(
+        select(Medicine).where(Medicine.elder_id == elder.id, Medicine.is_active.is_(True))
+    ).all()
+    logs = {
+        (log.medicine_id, log.scheduled_time): log
+        for log in db.scalars(
+            select(MedicineLog).where(MedicineLog.elder_id == elder.id, MedicineLog.local_date == today)
+        )
+    }
+    doses = []
+    for med in medicines:
+        for t in med.time_list():
+            log = logs.get((med.id, t))
+            if log is not None and log.status != MedicineLogStatus.reminded:
+                status = log.status.value
+            else:
+                status = "due" if local_now.time() >= t else "upcoming"
+            doses.append(DoseOut(
+                medicine_id=med.id, name=med.name, dose=med.dose, instructions=med.instructions,
+                scheduled_time=t, status=status, taken_at=log.taken_at if log else None,
+            ))
+    return sorted(doses, key=lambda d: (d.scheduled_time, d.name))
+
+
+def process_elder_medicines(db: Session, elder: Elder, now_utc: datetime) -> None:
+    """For each dose today: remind at its time; mark it missed if still not taken later."""
+    local_now = elder_local_now(elder, now_utc)
+    today = local_now.date()
+    missed_after = timedelta(minutes=get_settings().medicine_missed_after_minutes)
+    for med in db.scalars(select(Medicine).where(Medicine.elder_id == elder.id, Medicine.is_active.is_(True))):
+        added_local = elder_local_now(elder, med.created_at)
+        for t in med.time_list():
+            due = datetime.combine(today, t, tzinfo=local_now.tzinfo)
+            if local_now < due or added_local > due:
+                continue  # not time yet, or the medicine was added after this dose time
+            log = db.scalars(select(MedicineLog).where(
+                MedicineLog.medicine_id == med.id, MedicineLog.local_date == today, MedicineLog.scheduled_time == t,
+            )).first()
+            if log is not None and log.status in (MedicineLogStatus.taken, MedicineLogStatus.missed):
+                continue
+            if local_now >= due + missed_after:
+                if log is None:
+                    log = MedicineLog(medicine_id=med.id, elder_id=elder.id, local_date=today, scheduled_time=t,
+                                      status=MedicineLogStatus.missed)
+                    db.add(log)
+                log.status = MedicineLogStatus.missed
+                logger.info("Elder %s missed %s at %s", elder.id, med.name, t)
+            elif log is None:
+                n.get_provider("push").send(elder.phone, n.msg_medicine_reminder(elder, med.name, med.dose, med.instructions))
+                db.add(MedicineLog(medicine_id=med.id, elder_id=elder.id, local_date=today, scheduled_time=t,
+                                   status=MedicineLogStatus.reminded))
+
+
+def run_medicine_cycle(db: Session, now_utc: datetime | None = None) -> None:
+    """One pass over every active elder. Safe to run every minute."""
+    now_utc = now_utc or utcnow()
+    for elder in db.scalars(select(Elder).where(Elder.is_active.is_(True))):
+        try:
+            process_elder_medicines(db, elder, now_utc)
+            db.commit()
+        except Exception:  # one bad record must not stop reminders for everyone else
+            db.rollback()
+            logger.exception("Medicine check failed for elder %s", elder.id)
+    

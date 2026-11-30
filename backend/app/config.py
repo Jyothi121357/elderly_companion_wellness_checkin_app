@@ -26,6 +26,9 @@ class Settings(BaseSettings):
     scheduler_enabled: bool = True
     scheduler_interval_seconds: int = 60
     escalation_step_minutes: int = 30
+    medicine_missed_after_minutes: int = 60  # a dose not taken this long after its time counts as missed
+    wellbeing_check_time: str = "21:00"  # elder's local time when the daily wellbeing rules run
+    wellbeing_cooldown_days: int = 3  # the same rule won't alert again within this many days
     default_timezone: str = "Asia/Kolkata"
 
     # Notifications: "console" logs every message; "live" uses real providers

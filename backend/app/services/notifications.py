@@ -119,7 +119,13 @@ def msg_sos(elder: Elder, lat: float | None, lng: float | None) -> str:
     return f"🚨 SOS from {elder.name} ({elder.phone}). {maps_link(lat, lng)} Please contact them immediately."
 
 
-def msg_fall(elder: Elder, lat: float | None, lng: float | None) -> str:
+def msg_medicine_reminder(elder: Elder, name: str, dose: str | None, instructions: str | None) -> str:
+    what = f"{dose} of {name}" if dose else name
+    extra = f" ({instructions})" if instructions else ""
+    return f"💊 {elder.name}, it's time for {what}{extra}. Tap 'Taken' in the app after you take it."
+
+
+def msg_fall(elder: Elder, lat: float | None, lng: float | None) -> str:    
     return (
         f"🚨 Possible fall detected for {elder.name} ({elder.phone}) and they did not respond. "
         f"{maps_link(lat, lng)} Please contact them immediately."

@@ -51,6 +51,13 @@ class AlertType(str, enum.Enum):
     missed_checkin = "missed_checkin"
     sos = "sos"
     fall = "fall"
+    wellbeing = "wellbeing"  # pattern alerts: low mood, missed medicines, poor sleep, repeated pain
+
+
+class MedicineLogStatus(str, enum.Enum):
+    reminded = "reminded"  # reminder sent, not taken yet
+    taken = "taken"
+    missed = "missed"
 
 
 class AlertStatus(str, enum.Enum):
@@ -87,10 +94,11 @@ class Elder(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
     contacts: Mapped[list["EmergencyContact"]] = relationship(
+
         back_populates="elder", cascade="all, delete-orphan", order_by="EmergencyContact.priority"
     )
     care_links: Mapped[list["CareLink"]] = relationship(back_populates="elder", cascade="all, delete-orphan")
-
+    medicines: Mapped[list["Medicine"]] = relationship(back_populates="elder", cascade="all, delete-orphan")
 
 class CareLink(Base):
     """Gives a family/caregiver account access to an elder."""
@@ -155,6 +163,8 @@ class Alert(Base):
     acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime)
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime)
     resolution_note: Mapped[str | None] = mapped_column(Text)
+    rule: Mapped[str | None] = mapped_column(String(50))  
+    # which wellbeing rule raised it, e.g. "low_mood"
 
     events: Mapped[list["AlertEvent"]] = relationship(
         back_populates="alert", cascade="all, delete-orphan", order_by="AlertEvent.id"
@@ -177,6 +187,43 @@ class AlertEvent(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
     alert: Mapped[Alert] = relationship(back_populates="events")
+
+
+class Medicine(Base):
+    __tablename__ = "medicines"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    elder_id: Mapped[int] = mapped_column(ForeignKey("elders.id"), index=True)
+    name: Mapped[str] = mapped_column(String(100))
+    dose: Mapped[str | None] = mapped_column(String(50))  # e.g. "1 tablet", "5 ml"
+    times: Mapped[str] = mapped_column(String(100))       # elder's local times, e.g. "08:00,20:00"
+    instructions: Mapped[str | None] = mapped_column(Text)  # e.g. "after food"
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+    elder: Mapped[Elder] = relationship(back_populates="medicines")
+    logs: Mapped[list["MedicineLog"]] = relationship(back_populates="medicine", cascade="all, delete-orphan")
+
+    def time_list(self) -> list[time]:
+        return [time.fromisoformat(t) for t in self.times.split(",") if t]
+
+
+class MedicineLog(Base):
+    """One row per scheduled dose: taken, or marked missed by the scheduler."""
+
+    __tablename__ = "medicine_logs"
+    __table_args__ = (UniqueConstraint("medicine_id", "local_date", "scheduled_time"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    medicine_id: Mapped[int] = mapped_column(ForeignKey("medicines.id"), index=True)
+    elder_id: Mapped[int] = mapped_column(ForeignKey("elders.id"), index=True)
+    local_date: Mapped[date] = mapped_column(Date, index=True)
+    scheduled_time: Mapped[time] = mapped_column(Time)
+    status: Mapped[MedicineLogStatus] = mapped_column(Enum(MedicineLogStatus))
+    taken_at: Mapped[datetime | None] = mapped_column(DateTime)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+    medicine: Mapped[Medicine] = relationship(back_populates="logs")
 
 
 class OtpCode(Base):

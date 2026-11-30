@@ -202,10 +202,74 @@ class AlertOut(BaseModel):
     acknowledged_at: datetime | None
     resolved_at: datetime | None
     resolution_note: str | None
+    rule: str | None = None
     events: list[AlertEventOut] = []
 
 
-class ResolveIn(BaseModel):
+# ---------- Medicines ----------
+class MedicineIn(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    dose: str | None = Field(default=None, max_length=50)
+    times: list[time] = Field(min_length=1, max_length=6, description="Local times, e.g. ['08:00', '20:00']")
+    instructions: str | None = Field(default=None, max_length=300)
+
+    @field_validator("times")
+    @classmethod
+    def _clean_times(cls, v: list[time]) -> list[time]:
+        # drop seconds, remove duplicates, keep them in order of the day
+        return sorted({t.replace(second=0, microsecond=0) for t in v})
+
+
+class MedicineUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+    dose: str | None = Field(default=None, max_length=50)
+    times: list[time] | None = Field(default=None, min_length=1, max_length=6)
+    instructions: str | None = Field(default=None, max_length=300)
+    is_active: bool | None = None
+
+    @field_validator("times")
+    @classmethod
+    def _clean_times(cls, v: list[time] | None) -> list[time] | None:
+        return None if v is None else sorted({t.replace(second=0, microsecond=0) for t in v})
+
+
+def times_to_str(times: list[time]) -> str:
+    """[08:00, 20:00] -> "08:00,20:00" (how it's stored in the database)."""
+    return ",".join(t.strftime("%H:%M") for t in times)
+
+
+class MedicineOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    elder_id: int
+    name: str
+    dose: str | None
+    times: list[str]
+    instructions: str | None
+    is_active: bool
+
+    @field_validator("times", mode="before")
+    @classmethod
+    def _split(cls, v):
+        return v.split(",") if isinstance(v, str) else v
+
+
+class DoseOut(BaseModel):
+    """One dose in today's schedule."""
+    medicine_id: int
+    name: str
+    dose: str | None
+    instructions: str | None
+    scheduled_time: time
+    status: str  # "taken" | "missed" | "due" (time has come) | "upcoming"
+    taken_at: datetime | None = None
+
+
+class DoseTake(BaseModel):
+    scheduled_time: time
+
+
+class ResolveIn(BaseModel):    
     note: str | None = Field(default=None, max_length=500)
 
 
