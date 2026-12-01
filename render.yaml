@@ -1,0 +1,40 @@
+databases:
+  - name: elderly-companion-db
+    plan: free
+
+services:
+  - type: web
+    name: elderly-companion
+    runtime: python
+    plan: free
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.10
+      - key: DATABASE_URL
+        fromDatabase:
+          name: elderly-companion-db
+          property: connectionString
+      - key: JWT_SECRET
+        generateValue: true
+      - key: WEBHOOK_SECRET
+        generateValue: true
+      - key: ENVIRONMENT
+        value: staging
+      - key: OTP_DEV_MODE
+        value: "true"
+      - key: NOTIFY_MODE
+        value: console
+      # For real emails: set NOTIFY_MODE=live and add these in the Render dashboard
+      # (never put the real values in this file - it's on GitHub)
+      - key: AWS_REGION
+        value: ap-south-1
+      - key: SES_FROM_EMAIL
+        sync: false
+      - key: AWS_ACCESS_KEY_ID
+        sync: false
+      - key: AWS_SECRET_ACCESS_KEY
+        sync: false

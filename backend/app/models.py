@@ -70,7 +70,8 @@ class User(Base):
     __tablename__ = "users"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    phone: Mapped[str] = mapped_column(String(20), unique=True, index=True)
+    phone: Mapped[str | None] = mapped_column(String(20), unique=True, index=True)
+    email: Mapped[str | None] = mapped_column(String(254), unique=True, index=True)
     name: Mapped[str | None] = mapped_column(String(100))
     role: Mapped[UserRole] = mapped_column(Enum(UserRole), default=UserRole.family)
     language: Mapped[str] = mapped_column(String(10), default="en")
@@ -94,11 +95,11 @@ class Elder(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
     contacts: Mapped[list["EmergencyContact"]] = relationship(
-
         back_populates="elder", cascade="all, delete-orphan", order_by="EmergencyContact.priority"
     )
     care_links: Mapped[list["CareLink"]] = relationship(back_populates="elder", cascade="all, delete-orphan")
     medicines: Mapped[list["Medicine"]] = relationship(back_populates="elder", cascade="all, delete-orphan")
+
 
 class CareLink(Base):
     """Gives a family/caregiver account access to an elder."""
@@ -126,6 +127,7 @@ class EmergencyContact(Base):
     relation: Mapped[str | None] = mapped_column(String(50))
     priority: Mapped[int] = mapped_column(Integer, default=1)  # 1 = contacted first
     whatsapp_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    email: Mapped[str | None] = mapped_column(String(254))  # alerts are emailed here (AWS SES)
 
     elder: Mapped[Elder] = relationship(back_populates="contacts")
 
@@ -163,8 +165,7 @@ class Alert(Base):
     acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime)
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime)
     resolution_note: Mapped[str | None] = mapped_column(Text)
-    rule: Mapped[str | None] = mapped_column(String(50))  
-    # which wellbeing rule raised it, e.g. "low_mood"
+    rule: Mapped[str | None] = mapped_column(String(50))  # which wellbeing rule raised it, e.g. "low_mood"
 
     events: Mapped[list["AlertEvent"]] = relationship(
         back_populates="alert", cascade="all, delete-orphan", order_by="AlertEvent.id"
@@ -180,7 +181,7 @@ class AlertEvent(Base):
     alert_id: Mapped[int] = mapped_column(ForeignKey("alerts.id"), index=True)
     contact_id: Mapped[int | None] = mapped_column(ForeignKey("emergency_contacts.id"))
     channel: Mapped[str] = mapped_column(String(20))
-    recipient: Mapped[str] = mapped_column(String(20))
+    recipient: Mapped[str] = mapped_column(String(254))  # phone number or email address
     message: Mapped[str] = mapped_column(Text)
     success: Mapped[bool] = mapped_column(Boolean)
     detail: Mapped[str | None] = mapped_column(Text)
@@ -230,7 +231,7 @@ class OtpCode(Base):
     __tablename__ = "otp_codes"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    phone: Mapped[str] = mapped_column(String(20), index=True)
+    phone: Mapped[str] = mapped_column(String(254), index=True)  # the phone number OR email the code was sent to
     code_hash: Mapped[str] = mapped_column(String(128))
     expires_at: Mapped[datetime] = mapped_column(DateTime)
     attempts: Mapped[int] = mapped_column(Integer, default=0)

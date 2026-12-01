@@ -3,7 +3,7 @@ import re
 from datetime import date, datetime, time
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.models import AlertStatus, AlertType, CheckInMethod, Mood, UserRole
 
@@ -34,18 +34,60 @@ class PhoneModel(BaseModel):
         return normalize_phone(v)
 
 
+def normalize_indian_mobile(value: str) -> str:
+    """Exactly 10 digits, starting with 6-9 (an Indian mobile number). Stored as +91XXXXXXXXXX."""
+    cleaned = re.sub(r"[\s\-]", "", value or "")
+    if not re.fullmatch(r"[6-9]\d{9}", cleaned):
+        raise ValueError("Enter a 10-digit mobile number")
+    return "+91" + cleaned
+
+
+def normalize_email(value: str) -> str:
+    cleaned = (value or "").strip().lower()
+    if len(cleaned) > 254 or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", cleaned):
+        raise ValueError("Enter a valid email address")
+    return cleaned
+
+
 # ---------- Auth ----------
-class OtpRequest(PhoneModel):
+class LoginTarget(BaseModel):
+    """Log in with a 10-digit mobile number OR an email address (exactly one)."""
+    phone: str | None = None
+    email: str | None = None
+
+    @field_validator("phone")
+    @classmethod
+    def _phone(cls, v: str | None) -> str | None:
+        return normalize_indian_mobile(v) if v and v.strip() else None
+
+    @field_validator("email")
+    @classmethod
+    def _email(cls, v: str | None) -> str | None:
+        return normalize_email(v) if v and v.strip() else None
+
+    @model_validator(mode="after")
+    def _exactly_one(self):
+        if bool(self.phone) == bool(self.email):
+            raise ValueError("Enter either a mobile number or an email address")
+        return self
+
+    @property
+    def target(self) -> str:
+        return self.phone or self.email
+
+
+class OtpRequest(LoginTarget):
     pass
 
 
 class OtpRequestResponse(BaseModel):
     message: str
+    sent_to: str
     expires_in_seconds: int
     dev_otp: str | None = None  # only populated when OTP_DEV_MODE=true
 
 
-class OtpVerify(PhoneModel):
+class OtpVerify(LoginTarget):
     code: str = Field(min_length=4, max_length=8)
     name: str | None = Field(default=None, max_length=100)
 
@@ -53,7 +95,8 @@ class OtpVerify(PhoneModel):
 class UserOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: int
-    phone: str
+    phone: str | None
+    email: str | None = None
     name: str | None
     role: UserRole
     language: str
@@ -67,11 +110,25 @@ class TokenResponse(BaseModel):
 
 
 # ---------- Elders & contacts ----------
+EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
 class ContactIn(PhoneModel):
     name: str = Field(min_length=1, max_length=100)
     relation: str | None = Field(default=None, max_length=50)
     priority: int = Field(default=1, ge=1, le=10)
     whatsapp_enabled: bool = True
+    email: str | None = Field(default=None, max_length=254)
+
+    @field_validator("email")
+    @classmethod
+    def _email(cls, v: str | None) -> str | None:
+        if v is None or not v.strip():
+            return None
+        v = v.strip().lower()
+        if not EMAIL_RE.fullmatch(v):
+            raise ValueError("Invalid email address")
+        return v
 
 
 class ContactOut(BaseModel):
@@ -82,6 +139,7 @@ class ContactOut(BaseModel):
     relation: str | None
     priority: int
     whatsapp_enabled: bool
+    email: str | None = None
 
 
 def _validate_tz(v: str) -> str:
@@ -99,6 +157,12 @@ def _validate_lang(v: str) -> str:
 
 
 class ElderCreate(PhoneModel):
+    @field_validator("phone")
+    @classmethod
+    def _elder_phone(cls, v: str) -> str:
+        # PhoneModel has already turned it into +91XXXXXXXXXX; the elder's own number must be Indian
+        return normalize_indian_mobile(v.removeprefix("+91"))
+
     name: str = Field(min_length=1, max_length=100)
     language: str = "en"
     timezone: str = "Asia/Kolkata"
@@ -269,7 +333,7 @@ class DoseTake(BaseModel):
     scheduled_time: time
 
 
-class ResolveIn(BaseModel):    
+class ResolveIn(BaseModel):
     note: str | None = Field(default=None, max_length=500)
 
 

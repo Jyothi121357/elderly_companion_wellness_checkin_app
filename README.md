@@ -22,6 +22,7 @@ cd backend
 ```
 Open **http://127.0.0.1:8000** for the web app (login, elder screen, family dashboard).
 Demo numbers: `9876500001` (family) and `9876500002` (elder). In dev mode the OTP is filled in for you.
+You can log in with a 10-digit mobile number or an email address (the code is emailed through AWS SES when `NOTIFY_MODE=live`; see `backend/.env.example`).
 Open **http://127.0.0.1:8000/docs** to try every API endpoint directly.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/API_GUIDE.md](docs/API_GUIDE.md) and [docs/ROADMAP.md](docs/ROADMAP.md).

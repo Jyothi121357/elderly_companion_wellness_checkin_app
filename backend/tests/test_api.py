@@ -116,3 +116,30 @@ def test_ivr_webhook(client, family, elder):
     assert res.json()["checked_in"] is True
     status = client.get(f"/elders/{elder['id']}/status", headers=family["headers"]).json()
     assert status["checked_in_today"] is True and status["last_checkin"]["method"] == "ivr"
+
+
+def test_mobile_must_be_exactly_10_digits(client):
+    for bad in ["98765", "987654321012", "+919876543210", "5876543210", "98765abcde"]:
+        assert client.post("/auth/request-otp", json={"phone": bad}).status_code == 422, bad
+    ok = client.post("/auth/request-otp", json={"phone": "98765 43210"})
+    assert ok.status_code == 200 and ok.json()["sent_to"] == "+919876543210"
+
+
+def test_email_login(client):
+    assert client.post("/auth/request-otp", json={"email": "not-an-email"}).status_code == 422
+    assert client.post("/auth/request-otp", json={}).status_code == 422
+    assert client.post("/auth/request-otp", json={"phone": "9876543210", "email": "a@b.com"}).status_code == 422
+
+    res = client.post("/auth/request-otp", json={"email": " Priya@Example.com "})
+    assert res.status_code == 200 and res.json()["sent_to"] == "priya@example.com"
+    code = res.json()["dev_otp"]
+    assert client.post("/auth/verify-otp", json={"email": "priya@example.com", "code": "000000x"}).status_code in (400, 422)
+    res = client.post("/auth/verify-otp", json={"email": "priya@example.com", "code": code, "name": "Priya"})
+    assert res.status_code == 200
+    user = res.json()["user"]
+    assert user["email"] == "priya@example.com" and user["phone"] is None and user["role"] == "family"
+
+
+def test_elder_phone_must_be_indian_mobile(client, family):
+    res = client.post("/elders", headers=family["headers"], json={"name": "Amma", "phone": "+1 202 555 0123"})
+    assert res.status_code == 422

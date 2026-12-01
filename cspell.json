@@ -1,0 +1,12 @@
+{
+  "version": "0.2",
+  "language": "en",
+  "words": [
+    "Amma", "apscheduler", "asynccontextmanager", "boto", "checkin", "checkins", "dataclass",
+    "DLT", "Exotel", "fastapi", "Gupshup", "httpx", "isoformat", "IVR", "Jyothi", "Kolkata",
+    "levelname", "MSG91", "Namaste", "Normalise", "normalise", "onrender", "psycopg",
+    "pydantic", "pytest", "Ravi", "Priya", "sqlalchemy", "tulsi", "tzdata", "uvicorn",
+    "venv", "zoneinfo"
+  ],
+  "ignorePaths": ["backend/venv/**", "**/__pycache__/**", "**/*.db"]
+}

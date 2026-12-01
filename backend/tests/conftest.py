@@ -16,7 +16,12 @@ from sqlalchemy.pool import StaticPool
 from app.database import Base, get_db
 from app.main import app
 
-engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+# Tests use in-memory SQLite. Set TEST_DATABASE_URL to run them against Postgres instead.
+_test_url = os.environ.get("TEST_DATABASE_URL")
+if _test_url:
+    engine = create_engine(_test_url.replace("postgresql://", "postgresql+psycopg://", 1))
+else:
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
 TestingSession = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
 
 

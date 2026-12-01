@@ -5,12 +5,13 @@ then an automated voice call) until one succeeds. Every attempt is recorded as
 an AlertEvent so the family can see exactly who was told what, and when.
 
 NOTIFY_MODE=console  -> every channel just logs the message (for development)
-NOTIFY_MODE=live     -> real providers (WhatsApp/SMS/voice). These are stubs
-                        until provider accounts (e.g. Gupshup, Exotel, MSG91)
-                        are set up; they report "not configured" and fail.
+NOTIFY_MODE=live     -> email is sent through AWS SES. WhatsApp/SMS/voice are
+                        stubs until provider accounts are set up; they report
+                        "not configured" and fail.
 """
 import logging
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Protocol
 
 from sqlalchemy.orm import Session
@@ -52,22 +53,71 @@ class NotConfiguredProvider:
         return SendResult(False, f"{self.channel} provider not configured")
 
 
+EMAIL_FOOTER = "\n\n- Elder Companion\nYou're getting this because you're an emergency contact."
+
+
+@lru_cache
+def _ses_client():
+    import boto3  # imported here so the app runs without AWS in console mode
+    return boto3.client("ses", region_name=get_settings().aws_region)
+
+
+class SesEmailProvider:
+    """Sends alert emails through AWS SES."""
+
+    channel = "email"
+
+    def send(self, to: str, message: str, footer: str = EMAIL_FOOTER) -> SendResult:
+        sender = get_settings().ses_from_email
+        if not sender:
+            return SendResult(False, "SES_FROM_EMAIL is not set")
+        subject = "Elder Companion: " + message.split(". ")[0][:90]
+        resp = _ses_client().send_email(
+            Source=sender,
+            Destination={"ToAddresses": [to]},
+            Message={
+                "Subject": {"Data": subject, "Charset": "UTF-8"},
+                "Body": {"Text": {"Data": message + footer, "Charset": "UTF-8"}},
+            },
+        )
+        return SendResult(True, f"SES message {resp['MessageId']}")
+
+
 def get_provider(channel: str) -> Provider:
     if get_settings().notify_mode == "console":
         return ConsoleProvider(channel)
-    # TODO: plug in real providers here (WhatsApp Business API, SMS, IVR voice call)
+    if channel == "email":
+        return SesEmailProvider()
+    # TODO: plug in more real providers here (WhatsApp Business API, SMS, IVR voice call)
     return NotConfiguredProvider(channel)
 
 
-def channels_for_contact(contact: EmergencyContact) -> list[str]:
-    chans = ["whatsapp"] if contact.whatsapp_enabled else []
-    return chans + ["sms", "voice"]
+def send_login_code_email(to: str, code: str) -> bool:
+    """Email a login code. In console mode it's only printed in the terminal."""
+    message = (f"Your login code is {code}. It expires in {get_settings().otp_expire_minutes} minutes. "
+               "If you didn't try to log in, you can ignore this email.")
+    if get_settings().notify_mode == "console":
+        logger.warning("[EMAIL -> %s] %s", to, message)
+        return True
+    try:
+        return SesEmailProvider().send(to, message, footer="\n\n- Elder Companion").success
+    except Exception:
+        logger.exception("Couldn't send login code to %s", to)
+        return False
 
 
-def notify(db: Session, alert: Alert, recipient: str, message: str, channels: list[str],
+def channels_for_contact(contact: EmergencyContact) -> list[tuple[str, str]]:
+    """(channel, address) pairs to try in order: email first if the contact has one."""
+    targets = [("email", contact.email)] if contact.email else []
+    if contact.whatsapp_enabled:
+        targets.append(("whatsapp", contact.phone))
+    return targets + [("sms", contact.phone), ("voice", contact.phone)]
+
+
+def notify(db: Session, alert: Alert, message: str, targets: list[tuple[str, str]],
            contact: EmergencyContact | None = None) -> bool:
-    """Try each channel in order until one succeeds. Returns True if delivered."""
-    for channel in channels:
+    """Try each (channel, recipient) in order until one succeeds. Returns True if delivered."""
+    for channel, recipient in targets:
         try:
             result = get_provider(channel).send(recipient, message)
         except Exception as exc:  # a provider crash must never stop escalation
@@ -89,11 +139,11 @@ def notify(db: Session, alert: Alert, recipient: str, message: str, channels: li
 
 def notify_elder(db: Session, alert: Alert, elder: Elder, message: str) -> bool:
     # Elders get a push/app reminder first, then an automated voice call
-    return notify(db, alert, elder.phone, message, ["push", "voice"])
+    return notify(db, alert, message, [("push", elder.phone), ("voice", elder.phone)])
 
 
 def notify_contact(db: Session, alert: Alert, contact: EmergencyContact, message: str) -> bool:
-    return notify(db, alert, contact.phone, message, channels_for_contact(contact), contact)
+    return notify(db, alert, message, channels_for_contact(contact), contact)
 
 
 # ---------- Message templates ----------
@@ -125,7 +175,7 @@ def msg_medicine_reminder(elder: Elder, name: str, dose: str | None, instruction
     return f"💊 {elder.name}, it's time for {what}{extra}. Tap 'Taken' in the app after you take it."
 
 
-def msg_fall(elder: Elder, lat: float | None, lng: float | None) -> str:    
+def msg_fall(elder: Elder, lat: float | None, lng: float | None) -> str:
     return (
         f"🚨 Possible fall detected for {elder.name} ({elder.phone}) and they did not respond. "
         f"{maps_link(lat, lng)} Please contact them immediately."

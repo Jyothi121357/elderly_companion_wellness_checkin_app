@@ -1,6 +1,7 @@
 """Application settings, loaded from environment variables or a .env file."""
 from functools import lru_cache
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -34,10 +35,24 @@ class Settings(BaseSettings):
     # Notifications: "console" logs every message; "live" uses real providers
     notify_mode: str = "console"
 
+    # Email alerts via AWS SES (used when NOTIFY_MODE=live).
+    # AWS keys are read from AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY in .env
+    aws_region: str = "ap-south-1"
+    ses_from_email: str = ""  # a sender address you verified in SES
+
     # Shared secret for IVR / missed-call provider webhooks
     webhook_secret: str = "change-me-webhook-secret"
 
     cors_origins: str = "*"
+
+    @field_validator("database_url")
+    @classmethod
+    def _use_psycopg_driver(cls, v: str) -> str:
+        # Render/Neon give "postgres://" or "postgresql://"; SQLAlchemy needs the psycopg driver name
+        for prefix in ("postgres://", "postgresql://"):
+            if v.startswith(prefix):
+                return "postgresql+psycopg://" + v[len(prefix):]
+        return v
 
 
 @lru_cache

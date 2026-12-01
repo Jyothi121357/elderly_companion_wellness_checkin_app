@@ -52,6 +52,15 @@ def health():
     return {"status": "ok", "environment": settings.environment}
 
 
+@app.middleware("http")
+async def always_fresh_web_app(request, call_next):
+    """Make browsers re-check the web app files, so updates show without a hard refresh."""
+    response = await call_next(request)
+    if request.url.path == "/" or request.url.path.startswith("/app"):
+        response.headers["Cache-Control"] = "no-cache"
+    return response
+
+
 # Web app (login, elder screen, family dashboard) served at /app
 app.mount("/app", StaticFiles(directory=Path(__file__).parent / "static", html=True), name="web")
 

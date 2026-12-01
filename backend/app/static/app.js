@@ -6,7 +6,7 @@ const $app = document.getElementById("app");
 const MOODS = { good: ["😊", "Good"], okay: ["😐", "Okay"], low: ["😟", "Not great"] };
 const ALERT_TITLES = { missed_checkin: "Missed check-in", sos: "SOS pressed", fall: "Possible fall", wellbeing: "Wellbeing" };
 const RULE_TITLES = { low_mood: "Low mood for 3 days", missed_medicine: "Missed medicines", poor_sleep: "Poor sleep this week", repeated_pain: "Pain 3 days in a row" };
-const DOSE_LABELS = { taken: "Taken", missed: "Missed", due: "Due now", upcoming: "Later today" }; const CHANNEL_NAMES = { whatsapp: "WhatsApp", sms: "SMS", voice: "Voice call", push: "App reminder" };
+const DOSE_LABELS = { taken: "Taken", missed: "Missed", due: "Due now", upcoming: "Later today" }; const CHANNEL_NAMES = { whatsapp: "WhatsApp", sms: "SMS", voice: "Voice call", push: "App reminder", email: "Email" };
 
 // ---------- Small helpers ----------
 const store = {
@@ -88,6 +88,23 @@ function route() {
 window.addEventListener("hashchange", route);
 
 // ---------- Login ----------
+const LOGIN_ART = `
+  <svg class="login-art" viewBox="0 0 240 150" role="img" aria-label="A home with a heart, under the morning sun">
+    <circle cx="178" cy="46" r="22" fill="#F4C76B"/>
+    <g stroke="#F4C76B" stroke-width="4" stroke-linecap="round">
+      <line x1="178" y1="10" x2="178" y2="16"/><line x1="214" y1="46" x2="208" y2="46"/>
+      <line x1="203" y1="21" x2="199" y2="25"/><line x1="153" y1="21" x2="157" y2="25"/>
+      <line x1="203" y1="71" x2="199" y2="67"/>
+    </g>
+    <path d="M10 138 Q120 112 230 138" fill="none" stroke="#B9D7C5" stroke-width="5" stroke-linecap="round"/>
+    <path d="M58 136 V88 L102 56 L146 88 V136 Z" fill="#FFFFFF" stroke="#2F6F4F" stroke-width="5" stroke-linejoin="round"/>
+    <path d="M102 120 c-14 -10 -22 -17 -22 -26 a10 10 0 0 1 22 -3 a10 10 0 0 1 22 3 c0 9 -8 16 -22 26 z" fill="#2F6F4F"/>
+  </svg>`;
+
+function prettyTarget(t) {
+  return t.startsWith("+91") ? `+91 ${t.slice(3, 8)} ${t.slice(8)}` : t;
+}
+
 function renderLogin() {
   if (store.get("user") && location.hash !== "#/login") { location.hash = ""; return; }
   $app.innerHTML = `
@@ -95,8 +112,9 @@ function renderLogin() {
       <div class="login-story">
         <div class="brand"><span class="brand-dot"></span>Elder Companion</div>
         <div>
+          ${LOGIN_ART}
           <h1>One tap a day tells your family you're okay.</h1>
-          <p>If the tap doesn't come, the people who love them hear about it, in time.</p>
+          <p>If the tap doesn't come, the people who love you hear about it, in time.</p>
           <ol class="login-ladder">
             <li><b>10:00</b><span>Check-in time passes with no tap</span></li>
             <li><b>10:00</b><span>Amma gets a gentle reminder</span></li>
@@ -107,30 +125,46 @@ function renderLogin() {
         <p class="muted">Works on any phone, including a press-1 call.</p>
       </div>
       <div class="login-form">
-        <h2>Log in</h2>
-        <p class="muted">Family members and elders use the same login.</p>
-        <form id="phoneForm">
-          <div class="field">
-            <label for="phone">Phone number</label>
-            <input id="phone" inputmode="tel" autocomplete="tel" placeholder="98765 43210" required>
+        <h2>Namaste <span aria-hidden="true">🙏</span></h2>
+        <p class="muted">Log in to stay connected with your family.</p>
+
+        <form id="startForm" novalidate>
+          <div class="tabs" role="tablist" aria-label="How do you want to log in?">
+            <button type="button" role="tab" class="tab" data-mode="phone" aria-selected="true">Mobile number</button>
+            <button type="button" role="tab" class="tab" data-mode="email" aria-selected="false">Email</button>
           </div>
-          <button class="btn" type="submit">Send code</button>
+          <div class="field" id="phoneField">
+            <label for="phone">Your mobile number</label>
+            <div class="phone-input">
+              <span class="prefix">+91</span>
+              <input id="phone" inputmode="numeric" autocomplete="tel-national" maxlength="10" placeholder="98765 43210">
+            </div>
+          </div>
+          <div class="field hidden" id="emailField">
+            <label for="email">Your email</label>
+            <input id="email" type="email" autocomplete="email" placeholder="name@example.com">
+          </div>
+          <p class="field-error hidden" id="startError" role="alert"></p>
+          <button class="btn big" type="submit">Send code</button>
         </form>
-        <form id="codeForm" class="hidden">
+
+        <form id="codeForm" class="hidden" novalidate>
+          <p class="sent-to">We sent a 6-digit code to <b id="sentTo"></b>.
+            <button class="link" type="button" id="changeTarget">Change</button></p>
           <div id="devNote" class="dev-note hidden"></div>
           <div class="field">
-            <label for="code">6-digit code</label>
-            <input id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required>
+            <label for="code">Enter the code</label>
+            <input id="code" class="code-input" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="••••••">
           </div>
           <div class="field">
             <label for="name">Your name <span class="muted">(first time only)</span></label>
             <input id="name" autocomplete="name" placeholder="Priya">
           </div>
-          <div class="row">
-            <button class="btn" type="submit">Log in</button>
-            <button class="link" type="button" id="changePhone">Use a different number</button>
-          </div>
+          <p class="field-error hidden" id="codeError" role="alert"></p>
+          <button class="btn big" type="submit">Log in</button>
+          <p class="resend">Didn't get it? <button class="link" type="button" id="resend">Send it again</button></p>
         </form>
+
         <div class="demo-numbers muted">
           Demo numbers:
           <button class="link" data-demo="9876500001">Priya (family)</button>
@@ -139,55 +173,100 @@ function renderLogin() {
       </div>
     </div>`;
 
-  const phoneForm = document.getElementById("phoneForm");
+  const startForm = document.getElementById("startForm");
   const codeForm = document.getElementById("codeForm");
   const phoneInput = document.getElementById("phone");
-  let phone = "";
+  const emailInput = document.getElementById("email");
+  const codeInput = document.getElementById("code");
+  let mode = "phone";
+  let target = {};
 
-  document.querySelectorAll("[data-demo]").forEach(b => b.addEventListener("click", () => {
-    phoneInput.value = b.dataset.demo;
-    phoneForm.requestSubmit();
-  }));
+  const showError = (id, msg) => {
+    const el = document.getElementById(id);
+    el.textContent = msg || "";
+    el.classList.toggle("hidden", !msg);
+  };
 
-  phoneForm.addEventListener("submit", async e => {
+  function setMode(m) {
+    mode = m;
+    document.querySelectorAll(".tab").forEach(t => t.setAttribute("aria-selected", t.dataset.mode === m));
+    document.getElementById("phoneField").classList.toggle("hidden", m !== "phone");
+    document.getElementById("emailField").classList.toggle("hidden", m !== "email");
+    showError("startError");
+    (m === "phone" ? phoneInput : emailInput).focus();
+  }
+  document.querySelectorAll(".tab").forEach(t => t.addEventListener("click", () => setMode(t.dataset.mode)));
+
+  // Only digits, at most 10
+  phoneInput.addEventListener("input", () => { phoneInput.value = phoneInput.value.replace(/\D/g, "").slice(0, 10); });
+  codeInput.addEventListener("input", () => { codeInput.value = codeInput.value.replace(/\D/g, "").slice(0, 6); });
+
+  async function sendCode() {
+    const res = await api("/auth/request-otp", { method: "POST", body: target });
+    document.getElementById("sentTo").textContent = prettyTarget(res.sent_to);
+    const note = document.getElementById("devNote");
+    if (res.dev_otp) {
+      note.textContent = `Demo mode: your code is ${res.dev_otp}, and we've filled it in.`;
+      note.classList.remove("hidden");
+      codeInput.value = res.dev_otp;
+    } else {
+      note.classList.add("hidden");
+      codeInput.value = "";
+    }
+  }
+
+  startForm.addEventListener("submit", async e => {
     e.preventDefault();
-    const btn = phoneForm.querySelector("button");
+    showError("startError");
+    if (mode === "phone") {
+      if (!/^[6-9]\d{9}$/.test(phoneInput.value)) return showError("startError", "Please enter your 10-digit mobile number.");
+      target = { phone: phoneInput.value };
+    } else {
+      const email = emailInput.value.trim();
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return showError("startError", "Please enter a valid email address, like name@example.com.");
+      target = { email };
+    }
+    const btn = startForm.querySelector("button[type=submit]");
     btn.disabled = true;
     try {
-      phone = phoneInput.value;
-      const res = await api("/auth/request-otp", { method: "POST", body: { phone } });
-      phoneForm.classList.add("hidden");
+      await sendCode();
+      startForm.classList.add("hidden");
       codeForm.classList.remove("hidden");
-      if (res.dev_otp) {
-        const note = document.getElementById("devNote");
-        note.textContent = `Demo mode: no SMS is sent. Your code is ${res.dev_otp}, and we've filled it in.`;
-        note.classList.remove("hidden");
-        document.getElementById("code").value = res.dev_otp;
-      }
-      document.getElementById("code").focus();
-    } catch (err) { toast(err.message, true); }
+      codeInput.focus();
+    } catch (err) { showError("startError", err.message); }
     btn.disabled = false;
   });
 
   codeForm.addEventListener("submit", async e => {
     e.preventDefault();
+    showError("codeError");
+    if (!/^\d{6}$/.test(codeInput.value)) return showError("codeError", "The code has 6 digits.");
     const btn = codeForm.querySelector("button[type=submit]");
     btn.disabled = true;
     try {
       const name = document.getElementById("name").value.trim() || null;
-      const res = await api("/auth/verify-otp", { method: "POST", body: { phone, code: document.getElementById("code").value, name } });
+      const res = await api("/auth/verify-otp", { method: "POST", body: { ...target, code: codeInput.value, name } });
       store.set("token", res.access_token);
       store.set("user", res.user);
       store.set("elderId", res.elder_id);
       location.hash = res.user.role === "elder" ? "#/elder" : "#/family";
       route();
-    } catch (err) { toast(err.message, true); btn.disabled = false; }
+    } catch (err) { showError("codeError", err.message); btn.disabled = false; }
   });
 
-  document.getElementById("changePhone").addEventListener("click", () => {
-    codeForm.classList.add("hidden");
-    phoneForm.classList.remove("hidden");
+  document.getElementById("resend").addEventListener("click", async () => {
+    try { await sendCode(); toast("We sent a new code."); } catch (err) { showError("codeError", err.message); }
   });
+  document.getElementById("changeTarget").addEventListener("click", () => {
+    codeForm.classList.add("hidden");
+    startForm.classList.remove("hidden");
+    showError("codeError");
+  });
+  document.querySelectorAll("[data-demo]").forEach(b => b.addEventListener("click", () => {
+    setMode("phone");
+    phoneInput.value = b.dataset.demo;
+    startForm.requestSubmit();
+  }));
 }
 
 // ---------- Elder screen ----------
@@ -367,7 +446,7 @@ async function renderFamily() {
       <div class="brand"><span class="brand-dot"></span>Elder Companion</div>
       ${elders.length > 1 ? `<select id="pick" aria-label="Choose elder">${elders.map(e => `<option value="${e.id}" ${e.id === selected ? "selected" : ""}>${esc(e.name)}</option>`).join("")}</select>` : ""}
       <button class="btn ghost small" id="addElder">Add another elder</button>
-      <span class="muted">${esc(user.name || user.phone)}</span>
+      <span class="muted">${esc(user.name || user.phone || user.email)}</span>
       <button class="link" id="logout">Log out</button>
     </header>
     <div class="fam">
@@ -474,7 +553,7 @@ function renderAlerts(elder, alerts) {
   const active = alerts.filter(a => a.status !== "resolved");
   const past = alerts.filter(a => a.status === "resolved").slice(0, 5);
   if (!alerts.length) { box.innerHTML = `<div class="panel empty">No alerts yet. When something needs your attention, it shows up here.</div>`; return; }
-  const contactName = phone => (elder.contacts.find(c => c.phone === phone) || {}).name || (phone === elder.phone ? elder.name : phone);
+  const contactName = to => (elder.contacts.find(c => c.phone === to || c.email === to) || {}).name || (to === elder.phone ? elder.name : to);
   box.innerHTML = [...active, ...past].map(a => `
     <article class="alert-item ${a.status}">
       <div class="alert-top">
@@ -588,7 +667,7 @@ function renderContacts(elder) {
     ${elder.contacts.length ? elder.contacts.map(c => `
       <div class="contact">
         <div class="who"><span class="prio" title="Alerted ${c.priority === 1 ? "first" : "in order " + c.priority}">${c.priority}</span>
-          <div><b>${esc(c.name)}</b><small>${esc(c.phone)}${c.relation ? ", " + esc(c.relation) : ""}</small></div></div>
+          <div><b>${esc(c.name)}</b><small>${esc(c.phone)}${c.relation ? ", " + esc(c.relation) : ""}</small><small>${c.email ? esc(c.email) : "No email: add one to get alerts"}</small></div></div>
         <button class="link" data-del="${c.id}" aria-label="Remove ${esc(c.name)}">Remove</button>
       </div>`).join("") : `<p class="empty">No one will be alerted yet. Add at least one contact.</p>`}
     <p class="muted" style="font-size:.9rem;margin-top:.6rem">Number 1 is alerted first, 30 minutes after a missed check-in. SOS and falls alert everyone at once.</p>
@@ -596,6 +675,7 @@ function renderContacts(elder) {
       <form id="addContact">
         <div class="field"><label for="cName">Name</label><input id="cName" required></div>
         <div class="field"><label for="cPhone">Phone</label><input id="cPhone" inputmode="tel" required></div>
+        <div class="field"><label for="cEmail">Email for alerts</label><input id="cEmail" type="email" placeholder="name@example.com"></div>
         <div class="row">
           <div class="field"><label for="cRel">Relation</label><input id="cRel" placeholder="Neighbour"></div>
           <div class="field"><label for="cPrio">Order</label><input id="cPrio" type="number" min="1" max="10" value="${elder.contacts.length + 1}"></div>
@@ -613,7 +693,7 @@ function renderContacts(elder) {
     try {
       await api(`/elders/${elder.id}/contacts`, {
         method: "POST", body: {
-          name: val("cName").trim(), phone: val("cPhone"), relation: val("cRel").trim() || null, priority: Number(val("cPrio")) || 1
+          name: val("cName").trim(), phone: val("cPhone"), email: val("cEmail").trim() || null, relation: val("cRel").trim() || null, priority: Number(val("cPrio")) || 1
         }
       });
       toast("Contact added.");
@@ -662,7 +742,9 @@ function renderSetup() {
         </div>
         <div class="field"><label for="eLang">Language</label>
           <select id="eLang"><option value="en">English</option><option value="kn">Kannada</option><option value="hi">Hindi</option></select></div>
-        <p class="muted" style="margin-bottom:1rem">You (${esc(user.phone)}) will be the first person alerted. You can add more people after this.</p>
+        ${user.phone ? "" : `<div class="field"><label for="myPhone">Your mobile number</label><input id="myPhone" inputmode="numeric" maxlength="10" placeholder="98765 43210" required></div>`}
+        <div class="field"><label for="eEmail">Your email for alerts</label><input id="eEmail" type="email" autocomplete="email" placeholder="you@example.com" value="${esc(user.email || "")}"></div>
+        <p class="muted" style="margin-bottom:1rem">You (${esc(user.phone || user.email)}) will be the first person alerted. You can add more people after this.</p>
         <div class="row">
           <button class="btn" type="submit">Add and start</button>
           <button class="link" type="button" id="cancelSetup">Cancel</button>
@@ -677,7 +759,7 @@ function renderSetup() {
         method: "POST", body: {
           name: val("eName").trim(), phone: val("ePhone"), relation: val("eRel").trim() || null,
           checkin_deadline: val("eTime"), language: val("eLang"),
-          contacts: [{ name: user.name || "Me", phone: user.phone, priority: 1, relation: val("eRel").trim() || null }],
+          contacts: [{ name: user.name || "Me", phone: user.phone || val("myPhone"), email: val("eEmail").trim() || null, priority: 1, relation: val("eRel").trim() || null }],
         }
       });
       store.set("selectedElder", elder.id);
