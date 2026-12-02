@@ -84,7 +84,7 @@ def process_elder_wellbeing(db: Session, elder: Elder, now_utc: datetime) -> Non
         db.add(alert)
         db.flush()
         if contacts:
-            n.notify_contact(db, alert, contacts[0], message)
+            n.notify_contact(db, alert, contacts[0], f"{message}\n{n.reach_links(elder)}")
             alert.escalation_level = 1
             alert.last_escalated_at = now_utc
         logger.info("Wellbeing alert for elder %s: %s", elder.id, rule)

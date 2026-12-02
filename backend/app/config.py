@@ -30,6 +30,7 @@ class Settings(BaseSettings):
     medicine_missed_after_minutes: int = 60  # a dose not taken this long after its time counts as missed
     wellbeing_check_time: str = "21:00"  # elder's local time when the daily wellbeing rules run
     wellbeing_cooldown_days: int = 3  # the same rule won't alert again within this many days
+    low_stock_days: int = 5  # warn the family when a medicine will run out within this many days
     default_timezone: str = "Asia/Kolkata"
 
     # Notifications: "console" logs every message; "live" uses real providers

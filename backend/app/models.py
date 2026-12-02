@@ -199,6 +199,11 @@ class Medicine(Base):
     dose: Mapped[str | None] = mapped_column(String(50))  # e.g. "1 tablet", "5 ml"
     times: Mapped[str] = mapped_column(String(100))       # elder's local times, e.g. "08:00,20:00"
     instructions: Mapped[str | None] = mapped_column(Text)  # e.g. "after food"
+    category: Mapped[str] = mapped_column(String(30), default="other")  # bp, diabetes, thyroid, ...
+    tablets_per_dose: Mapped[float] = mapped_column(Float, default=1.0)
+    stock: Mapped[float | None] = mapped_column(Float)  # tablets in hand; None = not tracking stock
+    low_stock_notified: Mapped[bool] = mapped_column(Boolean, default=False)
+    out_of_stock_notified: Mapped[bool] = mapped_column(Boolean, default=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
@@ -207,6 +212,16 @@ class Medicine(Base):
 
     def time_list(self) -> list[time]:
         return [time.fromisoformat(t) for t in self.times.split(",") if t]
+
+    def tablets_per_day(self) -> float:
+        return self.tablets_per_dose * len(self.time_list())
+
+    def remaining_days(self) -> int | None:
+        """Whole days the tablets in hand will last, or None if stock isn't tracked."""
+        per_day = self.tablets_per_day()
+        if self.stock is None or per_day <= 0:
+            return None
+        return int(self.stock // per_day)
 
 
 class MedicineLog(Base):

@@ -848,3 +848,38 @@ details.add form {
 .dose.missed .dose-status {
   color: var(--sos);
 }
+/* ---------- Medicine stock + call buttons ---------- */
+a.btn { display: inline-block; text-decoration: none; }
+.status .actions .btn.ghost { background: var(--surface); }
+.med { padding: 0.8rem 0; }
+.med + .med { border-top: 1px solid var(--line); }
+.med-top { display: flex; justify-content: space-between; align-items: start; gap: 0.8rem; }
+.med small { display: block; color: var(--muted); }
+.tag { display: inline-block; font-size: 0.75rem; font-weight: 700; padding: 0.1rem 0.5rem; border-radius: 999px;
+       background: var(--tulsi-soft); color: var(--tulsi-deep); margin-left: 0.3rem; vertical-align: 0.1em; }
+.stock { font-weight: 700; color: var(--tulsi-deep); }
+.stock.low { color: #B45309; }
+.stock.out { color: var(--sos); }
+.stock-add { margin-top: 0.4rem; }
+.stock-add summary { font-size: 0.95rem; }
+.stock-note { background: #FFF7E6; border-radius: 12px; padding: 0.7rem 0.9rem; margin-bottom: 0.6rem; }
+
+/* ---------- Top bar + Medicines page ---------- */
+.fam-head { gap: 1.5rem; }
+.fam-head .brand { margin-right: 0; }
+.top-nav { display: flex; gap: 0.3rem; margin-right: auto; }
+.nav-tab { padding: 0.5rem 1rem; border-radius: 10px; font-weight: 700; color: var(--muted); text-decoration: none; }
+.nav-tab:hover { background: var(--paper); color: var(--ink); }
+.nav-tab[aria-current="page"] { background: var(--tulsi-soft); color: var(--tulsi-deep); }
+.head-right { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; }
+.section-head { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; margin-bottom: 0.9rem; }
+.section-head h2 { margin: 0; }
+.meds-page { max-width: 46rem; margin: 0 auto; padding: 2rem; }
+.meds-page h1 { font-size: 2rem; margin-bottom: 0.4rem; }
+.meds-page > .muted { margin-bottom: 1.5rem; }
+@media (max-width: 860px) {
+  .fam-head { gap: 0.8rem; }
+  .top-nav { order: 3; width: 100%; margin-right: 0; }
+  .nav-tab { flex: 1; text-align: center; }
+  .meds-page { padding: 1.25rem; }
+}

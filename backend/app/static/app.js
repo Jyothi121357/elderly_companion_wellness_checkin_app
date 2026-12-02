@@ -5,7 +5,7 @@
 const $app = document.getElementById("app");
 const MOODS = { good: ["😊", "Good"], okay: ["😐", "Okay"], low: ["😟", "Not great"] };
 const ALERT_TITLES = { missed_checkin: "Missed check-in", sos: "SOS pressed", fall: "Possible fall", wellbeing: "Wellbeing" };
-const RULE_TITLES = { low_mood: "Low mood for 3 days", missed_medicine: "Missed medicines", poor_sleep: "Poor sleep this week", repeated_pain: "Pain 3 days in a row" };
+const RULE_TITLES = { low_mood: "Low mood for 3 days", missed_medicine: "Missed medicines", poor_sleep: "Poor sleep this week", repeated_pain: "Pain 3 days in a row", low_stock: "Medicine running low", out_of_stock: "Medicine finished" };
 const DOSE_LABELS = { taken: "Taken", missed: "Missed", due: "Due now", upcoming: "Later today" }; const CHANNEL_NAMES = { whatsapp: "WhatsApp", sms: "SMS", voice: "Voice call", push: "App reminder", email: "Email" };
 
 // ---------- Small helpers ----------
@@ -83,6 +83,7 @@ function route() {
   const page = location.hash.replace("#/", "") || "";
   if (!user || page === "login") return renderLogin();
   if (user.role === "elder") return renderElder();
+  if (page === "medicines") return renderMedicinesPage();
   return renderFamily();
 }
 window.addEventListener("hashchange", route);
@@ -437,43 +438,81 @@ function watchForFalls(elderId) {
 }
 
 // ---------- Family dashboard ----------
-async function renderFamily() {
+// Loads the family's elders and picks the selected one. Returns null if there are none yet.
+async function loadElders() {
   let elders;
-  try { elders = await api("/elders"); } catch (err) { toast(err.message, true); return; }
-  if (!elders.length) return renderSetup();
-
+  try { elders = await api("/elders"); } catch (err) { toast(err.message, true); return null; }
+  if (!elders.length) { renderSetup(); return null; }
   let selected = store.get("selectedElder");
   if (!elders.some(e => e.id === selected)) selected = elders[0].id;
   store.set("selectedElder", selected);
-  const user = store.get("user");
+  return { elders, selected };
+}
 
-  $app.innerHTML = `
+// Top bar shared by the family pages. `active` is "family" or "medicines".
+function famHeader(elders, selected, active) {
+  const user = store.get("user");
+  const tab = (page, label) =>
+    `<a href="#/${page}" class="nav-tab" ${active === page ? 'aria-current="page"' : ""}>${label}</a>`;
+  return `
     <header class="fam-head">
       <div class="brand"><span class="brand-dot"></span>Elder Companion</div>
-      ${elders.length > 1 ? `<select id="pick" aria-label="Choose elder">${elders.map(e => `<option value="${e.id}" ${e.id === selected ? "selected" : ""}>${esc(e.name)}</option>`).join("")}</select>` : ""}
-      <button class="btn ghost small" id="addElder">Add another elder</button>
-      <span class="muted">${esc(user.name || user.phone || user.email)}</span>
-      <button class="link" id="logout">Log out</button>
-    </header>
+      <nav class="top-nav" aria-label="Main">${tab("family", "Dashboard")}${tab("medicines", "💊 Medicines")}</nav>
+      <div class="head-right">
+        ${elders.length > 1 ? `<select id="pick" aria-label="Choose elder">${elders.map(e => `<option value="${e.id}" ${e.id === selected ? "selected" : ""}>${esc(e.name)}</option>`).join("")}</select>` : ""}
+        <button class="btn ghost small" id="addElder">Add another elder</button>
+        <span class="muted">${esc(user.name || user.phone || user.email)}</span>
+        <button class="link" id="logout">Log out</button>
+      </div>
+    </header>`;
+}
+
+function wireFamHeader() {
+  document.getElementById("logout").addEventListener("click", logout);
+  document.getElementById("addElder").addEventListener("click", renderSetup);
+  const pick = document.getElementById("pick");
+  if (pick) pick.addEventListener("change", () => { store.set("selectedElder", Number(pick.value)); route(); });
+}
+
+async function renderMedicinesPage() {
+  const data = await loadElders();
+  if (!data) return;
+  const { elders, selected } = data;
+  let elder;
+  try { elder = await api(`/elders/${selected}`); } catch (err) { toast(err.message, true); return; }
+  $app.innerHTML = `
+    ${famHeader(elders, selected, "medicines")}
+    <div class="meds-page">
+      <h1>${esc(elder.name)}'s medicines</h1>
+      <p class="muted">Add every medicine ${esc(elder.name)} takes. Fill in the tablets in hand to get a warning before it runs out.</p>
+      <div class="panel" id="medicines"></div>
+    </div>`;
+  wireFamHeader();
+  renderMedicines(elder, true);
+}
+
+async function renderFamily() {
+  const data = await loadElders();
+  if (!data) return;
+  const { elders, selected } = data;
+
+  $app.innerHTML = `
+    ${famHeader(elders, selected, "family")}
     <div class="fam">
       <div class="fam-main">
         <div id="status"></div>
         <section><h2>Last 7 days</h2><div class="panel"><div class="week" id="week"></div></div></section>
-        <section><h2>Medicines today</h2><div class="panel" id="doses"></div></section>
+        <section><div class="section-head"><h2>Medicines today</h2><a href="#/medicines" class="link">Manage medicines</a></div>
+          <div class="panel" id="doses"></div></section>
         <section><h2>Alerts</h2><div id="alerts"></div></section>
       </div>
       <div class="fam-side">
-        <section><h2>Medicines</h2><div class="panel" id="medicines"></div></section>
         <section><h2>Who gets alerted</h2><div class="panel" id="contacts"></div></section>
         <section><h2>Daily check-in time</h2><div class="panel" id="settings"></div></section>
       </div>
     </div>`;
 
-  document.getElementById("logout").addEventListener("click", logout);
-  document.getElementById("addElder").addEventListener("click", renderSetup);
-  const pick = document.getElementById("pick");
-  if (pick) pick.addEventListener("change", () => { store.set("selectedElder", Number(pick.value)); renderFamily(); });
-
+  wireFamHeader();
   await refreshFamily(selected, true);
   timers.push(setInterval(() => refreshFamily(selected, false), 15000));
 }
@@ -491,7 +530,7 @@ async function refreshFamily(id, full) {
   renderWeek(status, checkins);
   renderAlerts(elder, alerts);
   renderDoses(doses);
-  if (full) { renderContacts(elder); renderSettings(elder); renderMedicines(elder); }
+  if (full) { renderContacts(elder); renderSettings(elder); }
 }
 
 function renderStatus(elder, s) {
@@ -524,7 +563,11 @@ function renderStatus(elder, s) {
   const el = document.getElementById("status");
   el.className = cls;
   el.innerHTML = `<h1>${title}</h1><p>${detail}</p>
-    ${s.checked_in_today ? "" : `<div class="actions"><button class="btn" id="spoke">I spoke to ${name}, they're okay</button></div>`}`;
+    <div class="actions">
+      ${s.checked_in_today ? "" : `<button class="btn" id="spoke">I spoke to ${name}, they're okay</button>`}
+      <a class="btn ghost" href="tel:${esc(elder.phone)}">📞 Call ${name}</a>
+      <a class="btn ghost" href="https://wa.me/${esc(elder.phone.replace("+", ""))}" target="_blank" rel="noopener">💬 WhatsApp</a>
+    </div>`;
   const spoke = document.getElementById("spoke");
   if (spoke) spoke.addEventListener("click", async () => {
     spoke.disabled = true;
@@ -608,7 +651,12 @@ async function renderElderMeds(elderId) {
   let doses;
   try { doses = await api(`/elders/${elderId}/medicines/today`); } catch (err) { toast(err.message, true); return; }
   if (!doses.length) { box.innerHTML = ""; return; }
-  box.innerHTML = `<h2>Today's medicines</h2><ul class="dose-list">${doses.map(d => doseRow(d, true)).join("")}</ul>`;
+  let low = [];
+  try { low = (await api(`/elders/${elderId}/medicines`)).filter(m => m.low_stock); } catch { /* not essential */ }
+  const lowNotes = low.map(m => `<p class="stock-note">${m.stock <= 0
+    ? `⛔ <b>${esc(m.name)}</b> has run out. Please ask your family to buy more.`
+    : `💊 <b>${esc(m.name)}</b> will run out soon (${m.days_left === 0 ? "less than a day" : `about ${m.days_left} day${m.days_left === 1 ? "" : "s"}`} left).`}</p>`).join("");
+  box.innerHTML = `<h2>Today's medicines</h2>${lowNotes}<ul class="dose-list">${doses.map(d => doseRow(d, true)).join("")}</ul>`;
   box.querySelectorAll("[data-take]").forEach(b => b.addEventListener("click", async () => {
     b.disabled = true;
     try {
@@ -622,47 +670,96 @@ async function renderElderMeds(elderId) {
 function renderDoses(doses) {
   document.getElementById("doses").innerHTML = doses.length
     ? `<ul class="dose-list">${doses.map(d => doseRow(d, false)).join("")}</ul>`
-    : `<p class="empty">No medicines added yet. Add them under Medicines.</p>`;
+    : `<p class="empty">No medicines added yet. <a href="#/medicines" class="link">Add medicines</a></p>`;
 }
 
-async function renderMedicines(elder) {
+const MED_CATEGORIES = { bp: "BP", diabetes: "Diabetes", thyroid: "Thyroid", heart: "Heart", cholesterol: "Cholesterol", other: "Other" };
+// Only name suggestions to save typing - any name can be entered. The app never suggests what to take.
+const MED_SUGGESTIONS = ["Amlodipine", "Telmisartan", "Losartan", "Metoprolol", "Atenolol", "Ramipril", "Metformin",
+  "Glimepiride", "Gliclazide", "Sitagliptin", "Vildagliptin", "Insulin", "Levothyroxine (Thyroxine)", "Atorvastatin",
+  "Rosuvastatin", "Aspirin", "Clopidogrel"];
+
+function stockText(m) {
+  if (m.days_left === null) return `<span class="muted">Stock not tracked</span>`;
+  const tabs = `${m.stock % 1 ? m.stock.toFixed(1) : m.stock} tablets`;
+  if (m.stock <= 0) return `<span class="stock out">Finished. Buy more today</span>`;
+  const days = m.days_left === 0 ? "less than a day" : `about ${m.days_left} day${m.days_left === 1 ? "" : "s"}`;
+  return `<span class="stock ${m.low_stock ? "low" : ""}">${tabs}, ${days} left</span>`;
+}
+
+async function renderMedicines(elder, formOpen = false) {
   const box = document.getElementById("medicines");
   let meds;
   try { meds = await api(`/elders/${elder.id}/medicines`); } catch (err) { toast(err.message, true); return; }
   box.innerHTML = `
     ${meds.length ? meds.map(m => `
-      <div class="contact">
-        <div><b>${esc(m.name)}</b>${m.dose ? ` <span class="muted">${esc(m.dose)}</span>` : ""}
-          <small>${m.times.map(t => fmtDeadline(t)).join(", ")}${m.instructions ? ", " + esc(m.instructions) : ""}</small></div>
-        <button class="link" data-delmed="${m.id}" aria-label="Remove ${esc(m.name)}">Remove</button>
-      </div>`).join("") : `<p class="empty">No medicines yet.</p>`}
-    <details class="add"><summary>Add a medicine</summary>
-      <form id="addMed">
-        <div class="field"><label for="mName">Medicine name</label><input id="mName" placeholder="BP tablet" required></div>
-        <div class="row">
-          <div class="field"><label for="mDose">Dose</label><input id="mDose" placeholder="1 tablet"></div>
-          <div class="field"><label for="mTimes">Times</label><input id="mTimes" placeholder="08:00, 20:00" required></div>
+      <div class="med">
+        <div class="med-top">
+          <div><b>${esc(m.name)}</b>${m.dose ? ` <span class="muted">${esc(m.dose)}</span>` : ""}
+            <span class="tag">${MED_CATEGORIES[m.category] || "Other"}</span>
+            <small>${m.times.map(t => fmtDeadline(t)).join(", ")}${m.instructions ? ", " + esc(m.instructions) : ""}</small>
+            <small>${stockText(m)}</small></div>
+          <button class="link" data-delmed="${m.id}" aria-label="Remove ${esc(m.name)}">Remove</button>
         </div>
-        <div class="field"><label for="mNote">Instructions</label><input id="mNote" placeholder="After food"></div>
+        <details class="add stock-add"><summary>+ Add stock (bought more)</summary>
+          <form class="row" data-stock="${m.id}">
+            <div class="field"><label for="sAmt${m.id}">How many</label><input id="sAmt${m.id}" type="number" min="1" step="1" placeholder="30" required></div>
+            <div class="field"><label for="sUnit${m.id}">Of</label>
+              <select id="sUnit${m.id}"><option value="tablets">Tablets</option><option value="days">Days' supply</option></select></div>
+            <button class="btn small" type="submit">Add</button>
+          </form>
+        </details>
+      </div>`).join("") : `<p class="empty">No medicines yet.</p>`}
+    <details class="add" ${formOpen ? "open" : ""}><summary>Add a medicine</summary>
+      <form id="addMed">
+        <div class="field"><label for="mName">Medicine name</label>
+          <input id="mName" list="medNames" placeholder="Type any name" autocomplete="off" required>
+          <datalist id="medNames">${MED_SUGGESTIONS.map(n => `<option value="${n}">`).join("")}</datalist></div>
+        <div class="row">
+          <div class="field"><label for="mCat">Type</label>
+            <select id="mCat">${Object.entries(MED_CATEGORIES).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select></div>
+          <div class="field"><label for="mDose">Strength</label><input id="mDose" placeholder="500 mg"></div>
+        </div>
+        <div class="row">
+          <div class="field"><label for="mTimes">Times</label><input id="mTimes" placeholder="08:00, 20:00" required></div>
+          <div class="field"><label for="mPer">Tablets each time</label>
+            <select id="mPer"><option value="1">1</option><option value="0.5">½</option><option value="1.5">1½</option><option value="2">2</option></select></div>
+        </div>
+        <div class="row">
+          <div class="field"><label for="mStock">Tablets in hand</label><input id="mStock" type="number" min="0" step="1" placeholder="30"></div>
+          <div class="field"><label for="mNote">Instructions</label><input id="mNote" placeholder="After food"></div>
+        </div>
+        <p class="muted" style="font-size:.9rem;margin:-.3rem 0 1rem">Fill in "Tablets in hand" to get a warning before it runs out.</p>
         <button class="btn small" type="submit">Add medicine</button>
       </form>
     </details>`;
   box.querySelectorAll("[data-delmed]").forEach(b => b.addEventListener("click", async () => {
     if (!confirm("Remove this medicine? Reminders for it will stop.")) return;
-    try { await api(`/elders/${elder.id}/medicines/${b.dataset.delmed}`, { method: "DELETE" }); toast("Medicine removed."); refreshFamily(elder.id, true); }
+    try { await api(`/elders/${elder.id}/medicines/${b.dataset.delmed}`, { method: "DELETE" }); toast("Medicine removed."); renderMedicines(elder, formOpen); }
     catch (err) { toast(err.message, true); }
+  }));
+  box.querySelectorAll("[data-stock]").forEach(f => f.addEventListener("submit", async e => {
+    e.preventDefault();
+    const id = f.dataset.stock, amount = Number(val(`sAmt${id}`)), unit = val(`sUnit${id}`);
+    try {
+      const m = await api(`/elders/${elder.id}/medicines/${id}/stock`, { method: "POST", body: { [unit]: amount } });
+      toast(`Added. ${m.name}: about ${m.days_left} days left.`);
+      renderMedicines(elder, formOpen);
+    } catch (err) { toast(err.message, true); }
   }));
   document.getElementById("addMed").addEventListener("submit", async e => {
     e.preventDefault();
     const times = val("mTimes").split(/[,\s]+/).filter(Boolean).map(t => t.padStart(5, "0"));
+    const stock = val("mStock").trim();
     try {
       await api(`/elders/${elder.id}/medicines`, {
         method: "POST", body: {
-          name: val("mName").trim(), dose: val("mDose").trim() || null, times, instructions: val("mNote").trim() || null
+          name: val("mName").trim(), dose: val("mDose").trim() || null, times, instructions: val("mNote").trim() || null,
+          category: val("mCat"), tablets_per_dose: Number(val("mPer")), stock: stock === "" ? null : Number(stock),
         }
       });
       toast("Medicine added.");
-      refreshFamily(elder.id, true);
+      renderMedicines(elder, formOpen);
     } catch (err) { toast(err.message, true); }
   });
 }

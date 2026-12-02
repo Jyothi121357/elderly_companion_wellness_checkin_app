@@ -273,11 +273,28 @@ class AlertOut(BaseModel):
 
 
 # ---------- Medicines ----------
+MEDICINE_CATEGORIES = {"bp", "diabetes", "thyroid", "heart", "cholesterol", "other"}
+
+
+def _check_category(v: str | None) -> str | None:
+    if v is not None and v not in MEDICINE_CATEGORIES:
+        raise ValueError(f"Category must be one of {sorted(MEDICINE_CATEGORIES)}")
+    return v
+
+
 class MedicineIn(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     dose: str | None = Field(default=None, max_length=50)
     times: list[time] = Field(min_length=1, max_length=6, description="Local times, e.g. ['08:00', '20:00']")
     instructions: str | None = Field(default=None, max_length=300)
+    category: str = "other"
+    tablets_per_dose: float = Field(default=1.0, ge=0.25, le=10)
+    stock: float | None = Field(default=None, ge=0, le=10000, description="Tablets in hand (leave empty to not track)")
+
+    @field_validator("category")
+    @classmethod
+    def _category(cls, v: str) -> str:
+        return _check_category(v)
 
     @field_validator("times")
     @classmethod
@@ -291,7 +308,15 @@ class MedicineUpdate(BaseModel):
     dose: str | None = Field(default=None, max_length=50)
     times: list[time] | None = Field(default=None, min_length=1, max_length=6)
     instructions: str | None = Field(default=None, max_length=300)
+    category: str | None = None
+    tablets_per_dose: float | None = Field(default=None, ge=0.25, le=10)
+    stock: float | None = Field(default=None, ge=0, le=10000)
     is_active: bool | None = None
+
+    @field_validator("category")
+    @classmethod
+    def _category(cls, v: str | None) -> str | None:
+        return _check_category(v)
 
     @field_validator("times")
     @classmethod
@@ -312,12 +337,29 @@ class MedicineOut(BaseModel):
     dose: str | None
     times: list[str]
     instructions: str | None
+    category: str = "other"
+    tablets_per_dose: float = 1.0
+    stock: float | None = None
+    days_left: int | None = None
+    low_stock: bool = False
     is_active: bool
 
     @field_validator("times", mode="before")
     @classmethod
     def _split(cls, v):
         return v.split(",") if isinstance(v, str) else v
+
+
+class StockAdd(BaseModel):
+    """Bought more: give the number of tablets OR how many days it will last (exactly one)."""
+    tablets: float | None = Field(default=None, gt=0, le=10000)
+    days: int | None = Field(default=None, gt=0, le=365)
+
+    @model_validator(mode="after")
+    def _exactly_one(self):
+        if (self.tablets is None) == (self.days is None):
+            raise ValueError("Enter either the number of tablets or the number of days")
+        return self
 
 
 class DoseOut(BaseModel):

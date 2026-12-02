@@ -153,6 +153,11 @@ def notify_contact(db: Session, alert: Alert, contact: EmergencyContact, message
 
 # ---------- Message templates ----------
 # English only for now; translations (kn, hi, ...) come in a later phase.
+def reach_links(elder: Elder) -> str:
+    """Quick ways for family to reach the elder: a normal call or WhatsApp (video call is one tap from there)."""
+    return f"Call {elder.name}: {elder.phone} | WhatsApp: https://wa.me/{elder.phone.lstrip('+')}"
+
+
 def maps_link(lat: float | None, lng: float | None) -> str:
     if lat is None or lng is None:
         return "Location not available."
@@ -166,12 +171,13 @@ def msg_elder_reminder(elder: Elder) -> str:
 def msg_missed_checkin(elder: Elder, minutes_late: int) -> str:
     return (
         f"⚠️ {elder.name} has not checked in today ({minutes_late} min past the "
-        f"{elder.checkin_deadline.strftime('%H:%M')} deadline). Please call them on {elder.phone}."
+        f"{elder.checkin_deadline.strftime('%H:%M')} deadline). Please call them.\n{reach_links(elder)}"
     )
 
 
 def msg_sos(elder: Elder, lat: float | None, lng: float | None) -> str:
-    return f"🚨 SOS from {elder.name} ({elder.phone}). {maps_link(lat, lng)} Please contact them immediately."
+    return (f"🚨 SOS from {elder.name} ({elder.phone}). {maps_link(lat, lng)} Please contact them immediately.\n"
+            f"{reach_links(elder)}")
 
 
 def msg_medicine_reminder(elder: Elder, name: str, dose: str | None, instructions: str | None) -> str:
@@ -183,5 +189,5 @@ def msg_medicine_reminder(elder: Elder, name: str, dose: str | None, instruction
 def msg_fall(elder: Elder, lat: float | None, lng: float | None) -> str:
     return (
         f"🚨 Possible fall detected for {elder.name} ({elder.phone}) and they did not respond. "
-        f"{maps_link(lat, lng)} Please contact them immediately."
+        f"{maps_link(lat, lng)} Please contact them immediately.\n{reach_links(elder)}"
     )
