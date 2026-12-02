@@ -96,9 +96,9 @@ const LOGIN_ART = `
       <line x1="203" y1="21" x2="199" y2="25"/><line x1="153" y1="21" x2="157" y2="25"/>
       <line x1="203" y1="71" x2="199" y2="67"/>
     </g>
-    <path d="M10 138 Q120 112 230 138" fill="none" stroke="#B9D7C5" stroke-width="5" stroke-linecap="round"/>
-    <path d="M58 136 V88 L102 56 L146 88 V136 Z" fill="#FFFFFF" stroke="#2F6F4F" stroke-width="5" stroke-linejoin="round"/>
-    <path d="M102 120 c-14 -10 -22 -17 -22 -26 a10 10 0 0 1 22 -3 a10 10 0 0 1 22 3 c0 9 -8 16 -22 26 z" fill="#2F6F4F"/>
+    <path d="M10 138 Q120 112 230 138" fill="none" stroke="#B7D3EE" stroke-width="5" stroke-linecap="round"/>
+    <path d="M58 136 V88 L102 56 L146 88 V136 Z" fill="#FFFFFF" stroke="#1F6FB5" stroke-width="5" stroke-linejoin="round"/>
+    <path d="M102 120 c-14 -10 -22 -17 -22 -26 a10 10 0 0 1 22 -3 a10 10 0 0 1 22 3 c0 9 -8 16 -22 26 z" fill="#1F6FB5"/>
   </svg>`;
 
 function prettyTarget(t) {
@@ -158,14 +158,14 @@ function renderLogin() {
           </div>
           <div class="field">
             <label for="name">Your name <span class="muted">(first time only)</span></label>
-            <input id="name" autocomplete="name" placeholder="Priya">
+            <input id="name" autocomplete="name" placeholder="Your name">
           </div>
           <p class="field-error hidden" id="codeError" role="alert"></p>
           <button class="btn big" type="submit">Log in</button>
           <p class="resend">Didn't get it? <button class="link" type="button" id="resend">Send it again</button></p>
         </form>
 
-        <div class="demo-numbers muted">
+        <div class="demo-numbers muted hidden" id="demoNumbers">
           Demo numbers:
           <button class="link" data-demo="9876500001">Priya (family)</button>
           <button class="link" data-demo="9876500002">Amma (elder)</button>
@@ -206,7 +206,9 @@ function renderLogin() {
     document.getElementById("sentTo").textContent = prettyTarget(res.sent_to);
     const note = document.getElementById("devNote");
     if (res.dev_otp) {
-      note.textContent = `Demo mode: your code is ${res.dev_otp}, and we've filled it in.`;
+      const failed = res.email_sent === false
+        ? `We couldn't email the code (${res.email_error || "see the server terminal"}). ` : "";
+      note.textContent = `${failed}Demo mode: your code is ${res.dev_otp}, and we've filled it in.`;
       note.classList.remove("hidden");
       codeInput.value = res.dev_otp;
     } else {
@@ -267,6 +269,10 @@ function renderLogin() {
     phoneInput.value = b.dataset.demo;
     startForm.requestSubmit();
   }));
+  // Demo number shortcuts only make sense in demo mode
+  api("/health").then(h => {
+    if (h.demo_mode) document.getElementById("demoNumbers")?.classList.remove("hidden");
+  }).catch(() => {});
 }
 
 // ---------- Elder screen ----------

@@ -35,10 +35,11 @@ class Settings(BaseSettings):
     # Notifications: "console" logs every message; "live" uses real providers
     notify_mode: str = "console"
 
-    # Email alerts via AWS SES (used when NOTIFY_MODE=live).
-    # AWS keys are read from AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY in .env
+    # Email alerts via AWS SES (used when NOTIFY_MODE=live). Keys come from .env - never commit them.
     aws_region: str = "ap-south-1"
     ses_from_email: str = ""  # a sender address you verified in SES
+    aws_access_key_id: str = ""
+    aws_secret_access_key: str = ""
 
     # Shared secret for IVR / missed-call provider webhooks
     webhook_secret: str = "change-me-webhook-secret"

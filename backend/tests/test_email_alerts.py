@@ -75,3 +75,29 @@ def test_login_code_emailed_through_ses(client, live_ses, monkeypatch):
     assert res.status_code == 200 and res.json()["dev_otp"] is None
     sent = boto3.client("ses", region_name="ap-south-1").get_send_statistics()["SendDataPoints"]
     assert sum(p["DeliveryAttempts"] for p in sent) == 1
+
+
+def test_failed_login_email_is_reported(client, live_ses, monkeypatch):
+    monkeypatch.setattr(get_settings(), "ses_from_email", "")
+    res = client.post("/auth/request-otp", json={"email": "someone@example.com"})
+    # demo mode: still returns the on-screen code, but says the email didn't go out
+    assert res.status_code == 200 and res.json()["email_sent"] is False and res.json()["dev_otp"]
+    assert "SES_FROM_EMAIL" in res.json()["email_error"]
+    monkeypatch.setattr(get_settings(), "otp_dev_mode", False)
+    res = client.post("/auth/request-otp", json={"email": "someone@example.com"})
+    assert res.status_code == 503
+
+
+def test_ses_uses_keys_from_env_file(monkeypatch):
+    """Keys in .env (loaded into settings) must reach boto3, even with no AWS env variables set."""
+    for k in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_PROFILE"):
+        monkeypatch.delenv(k, raising=False)
+    s = get_settings()
+    monkeypatch.setattr(s, "aws_access_key_id", "AKIAFROMDOTENV")
+    monkeypatch.setattr(s, "aws_secret_access_key", "secret-from-dotenv")
+    n._ses_client.cache_clear()
+    try:
+        creds = n._ses_client()._request_signer._credentials
+        assert creds.access_key == "AKIAFROMDOTENV" and creds.secret_key == "secret-from-dotenv"
+    finally:
+        n._ses_client.cache_clear()

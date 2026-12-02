@@ -85,6 +85,8 @@ class OtpRequestResponse(BaseModel):
     sent_to: str
     expires_in_seconds: int
     dev_otp: str | None = None  # only populated when OTP_DEV_MODE=true
+    email_sent: bool | None = None  # email logins only: did the email actually go out?
+    email_error: str | None = None  # why it failed (demo mode only, to help testing)
 
 
 class OtpVerify(LoginTarget):

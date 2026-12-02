@@ -49,7 +49,7 @@ for r in (auth.router, elders.router, checkins.router, alerts.router, medicines.
 
 @app.get("/health", tags=["system"])
 def health():
-    return {"status": "ok", "environment": settings.environment}
+    return {"status": "ok", "environment": settings.environment, "demo_mode": settings.otp_dev_mode}
 
 
 @app.middleware("http")

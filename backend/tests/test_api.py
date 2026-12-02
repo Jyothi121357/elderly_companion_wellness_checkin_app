@@ -2,7 +2,8 @@ from tests.conftest import login
 
 
 def test_health(client):
-    assert client.get("/health").json()["status"] == "ok"
+    health = client.get("/health").json()
+    assert health["status"] == "ok" and health["demo_mode"] is True
 
 
 def test_otp_login_and_me(client):
@@ -132,6 +133,7 @@ def test_email_login(client):
 
     res = client.post("/auth/request-otp", json={"email": " Priya@Example.com "})
     assert res.status_code == 200 and res.json()["sent_to"] == "priya@example.com"
+    assert res.json()["email_sent"] is True  # console mode "sends" by printing
     code = res.json()["dev_otp"]
     assert client.post("/auth/verify-otp", json={"email": "priya@example.com", "code": "000000x"}).status_code in (400, 422)
     res = client.post("/auth/verify-otp", json={"email": "priya@example.com", "code": code, "name": "Priya"})

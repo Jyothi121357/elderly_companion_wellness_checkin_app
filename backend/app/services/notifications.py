@@ -59,7 +59,12 @@ EMAIL_FOOTER = "\n\n- Elder Companion\nYou're getting this because you're an eme
 @lru_cache
 def _ses_client():
     import boto3  # imported here so the app runs without AWS in console mode
-    return boto3.client("ses", region_name=get_settings().aws_region)
+    s = get_settings()
+    keys = {}
+    if s.aws_access_key_id and s.aws_secret_access_key:
+        # Keys from .env. (Without them, boto3 falls back to AWS's own config, e.g. on a server.)
+        keys = {"aws_access_key_id": s.aws_access_key_id, "aws_secret_access_key": s.aws_secret_access_key}
+    return boto3.client("ses", region_name=s.aws_region, **keys)
 
 
 class SesEmailProvider:
@@ -92,18 +97,18 @@ def get_provider(channel: str) -> Provider:
     return NotConfiguredProvider(channel)
 
 
-def send_login_code_email(to: str, code: str) -> bool:
+def send_login_code_email(to: str, code: str) -> SendResult:
     """Email a login code. In console mode it's only printed in the terminal."""
     message = (f"Your login code is {code}. It expires in {get_settings().otp_expire_minutes} minutes. "
                "If you didn't try to log in, you can ignore this email.")
     if get_settings().notify_mode == "console":
         logger.warning("[EMAIL -> %s] %s", to, message)
-        return True
+        return SendResult(True, "printed in the terminal (NOTIFY_MODE=console)")
     try:
-        return SesEmailProvider().send(to, message, footer="\n\n- Elder Companion").success
-    except Exception:
+        return SesEmailProvider().send(to, message, footer="\n\n- Elder Companion")
+    except Exception as exc:
         logger.exception("Couldn't send login code to %s", to)
-        return False
+        return SendResult(False, f"{type(exc).__name__}: {exc}")
 
 
 def channels_for_contact(contact: EmergencyContact) -> list[tuple[str, str]]:

@@ -4,12 +4,13 @@
 :root {
   --ink: #1F2937;
   --muted: #6B7280;
-  --paper: #F5F6F7;
+  --paper: #F4F8FC;
   --surface: #FFFFFF;
-  --line: #E3E6EA;
-  --tulsi: #2F6F4F;
-  --tulsi-deep: #24563D;
-  --tulsi-soft: #EAF2ED;
+  --line: #DCE7F2;
+  /* Theme: Ocean (calm blue). "tulsi" is the main brand colour used across the app. */
+  --tulsi: #1F6FB5;
+  --tulsi-deep: #165A94;
+  --tulsi-soft: #E5F0FB;
   --marigold: #9CA3AF;
   --marigold-soft: #F1F3F5;
   --sos: #B42318;
@@ -192,7 +193,7 @@ select:focus {
 /* ---------- Login ---------- */
 .login { min-height: 100vh; display: grid; grid-template-columns: 1.05fr 1fr; }
 .login-story {
-  background: var(--tulsi-soft); color: var(--ink); padding: 3rem 3.5rem;
+  background: linear-gradient(165deg, #D8E9FA 0%, #EEF6FF 100%); color: var(--ink); padding: 3rem 3.5rem;
   display: flex; flex-direction: column; justify-content: space-between; gap: 2rem;
 }
 .login-art { width: min(100%, 260px); height: auto; display: block; margin-bottom: 1.5rem; }
@@ -202,7 +203,7 @@ select:focus {
 .brand-dot { display: inline-block; width: 0.7em; height: 0.7em; border-radius: 50%;
              background: var(--tulsi); margin-right: 0.4em; vertical-align: 0.02em; }
 .login-ladder { list-style: none; padding: 0; margin: 2rem 0 0; max-width: 30rem; }
-.login-ladder li { display: flex; gap: 0.9rem; padding: 0.65rem 0; border-top: 1px solid #CFE3D7; }
+.login-ladder li { display: flex; gap: 0.9rem; padding: 0.65rem 0; border-top: 1px solid #C8DCF1; }
 .login-ladder b { color: var(--tulsi); min-width: 4.5rem; }
 
 .login-form { padding: 3rem 3.5rem; display: flex; flex-direction: column; justify-content: center; max-width: 32rem; width: 100%; }
@@ -274,7 +275,7 @@ select:focus {
   font-family: var(--display);
   font-weight: 800;
   font-size: calc(var(--size) * 0.17);
-  box-shadow: 0 0 0 14px var(--tulsi-soft), 0 0 0 28px rgba(46, 125, 87, 0.08);
+  box-shadow: 0 0 0 14px var(--tulsi-soft), 0 0 0 28px rgba(31, 111, 181, 0.08);
   transition: transform 0.15s ease, background 0.3s ease;
 }
 

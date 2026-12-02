@@ -20,8 +20,11 @@ logger = logging.getLogger(__name__)
 def request_otp(body: OtpRequest, db: Session = Depends(get_db)):
     settings = get_settings()
     code = create_otp(db, body.target)
+    email_sent, email_error = None, None
     if body.email:
-        if not send_login_code_email(body.email, code) and not settings.otp_dev_mode:
+        result = send_login_code_email(body.email, code)
+        email_sent, email_error = result.success, (None if result.success else result.detail)
+        if not email_sent and not settings.otp_dev_mode:
             raise HTTPException(status_code=503, detail="We couldn't send the email right now. Please try again.")
     elif settings.otp_dev_mode:
         logger.warning("DEV OTP for %s: %s", body.phone, code)
@@ -31,6 +34,8 @@ def request_otp(body: OtpRequest, db: Session = Depends(get_db)):
         sent_to=body.target,
         expires_in_seconds=settings.otp_expire_minutes * 60,
         dev_otp=code if settings.otp_dev_mode else None,
+        email_sent=email_sent,
+        email_error=email_error if settings.otp_dev_mode else None,
     )
 
 
