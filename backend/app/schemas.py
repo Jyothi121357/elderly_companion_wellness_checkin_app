@@ -85,8 +85,8 @@ class OtpRequestResponse(BaseModel):
     sent_to: str
     expires_in_seconds: int
     dev_otp: str | None = None  # only populated when OTP_DEV_MODE=true
-    email_sent: bool | None = None  # email logins only: did the email actually go out?
-    email_error: str | None = None  # why it failed (demo mode only, to help testing)
+    delivered: bool | None = None  # did the email / SMS with the code actually go out?
+    delivery_error: str | None = None  # why it failed (demo mode only, to help testing)
 
 
 class OtpVerify(LoginTarget):
@@ -131,6 +131,24 @@ class ContactIn(PhoneModel):
         if not EMAIL_RE.fullmatch(v):
             raise ValueError("Invalid email address")
         return v
+
+
+class ContactUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+    phone: str | None = None
+    relation: str | None = Field(default=None, max_length=50)
+    priority: int | None = Field(default=None, ge=1, le=10)
+    email: str | None = Field(default=None, max_length=254)
+
+    @field_validator("phone")
+    @classmethod
+    def _phone(cls, v: str | None) -> str | None:
+        return None if v is None else normalize_phone(v)
+
+    @field_validator("email")
+    @classmethod
+    def _email(cls, v: str | None) -> str | None:
+        return normalize_email(v) if v and v.strip() else v
 
 
 class ContactOut(BaseModel):
@@ -189,6 +207,23 @@ class ElderUpdate(BaseModel):
     timezone: str | None = None
     checkin_deadline: time | None = None
     is_active: bool | None = None
+    address: str | None = Field(default=None, max_length=500)
+    date_of_birth: date | None = None
+    doctor_name: str | None = Field(default=None, max_length=100)
+    doctor_phone: str | None = Field(default=None, max_length=20)
+    notes: str | None = Field(default=None, max_length=2000)
+
+    @field_validator("address", "doctor_name", "doctor_phone", "notes")
+    @classmethod
+    def _blank_is_none(cls, v: str | None) -> str | None:
+        return v.strip() or None if isinstance(v, str) else v
+
+    @field_validator("date_of_birth")
+    @classmethod
+    def _dob(cls, v: date | None) -> date | None:
+        if v is not None and not (date(1900, 1, 1) <= v <= date.today()):
+            raise ValueError("Enter a real date of birth")
+        return v
 
     @field_validator("timezone")
     @classmethod
@@ -210,6 +245,11 @@ class ElderOut(BaseModel):
     timezone: str
     checkin_deadline: time
     is_active: bool
+    address: str | None = None
+    date_of_birth: date | None = None
+    doctor_name: str | None = None
+    doctor_phone: str | None = None
+    notes: str | None = None
     has_app: bool = False
     contacts: list[ContactOut] = []
 
@@ -375,6 +415,144 @@ class DoseOut(BaseModel):
 
 class DoseTake(BaseModel):
     scheduled_time: time
+
+
+# ---------- Voice reminders ----------
+VOICE_KINDS = {"checkin", "medicine", "custom"}
+VOICE_LANG_CODES = {"en", "hi", "kn", "ta", "te"}
+
+
+def _check_voice_lang(v: str) -> str:
+    if v not in VOICE_LANG_CODES:
+        raise ValueError(f"Voice calls support {sorted(VOICE_LANG_CODES)}")
+    return v
+
+
+def _clean_voice_times(v: list[time]) -> list[time]:
+    return sorted({t.replace(second=0, microsecond=0) for t in v})
+
+
+def _clean_days(v: list[int]) -> list[int]:
+    if any(d < 0 or d > 6 for d in v):
+        raise ValueError("Days are 0 (Monday) to 6 (Sunday)")
+    return sorted(set(v))
+
+
+class VoiceReminderIn(BaseModel):
+    label: str = Field(min_length=1, max_length=100)
+    kind: str = "checkin"
+    message: str | None = Field(default=None, max_length=500)
+    language: str = "en"
+    times: list[time] = Field(min_length=1, max_length=8)
+    days: list[int] = Field(default_factory=lambda: list(range(7)), min_length=1, max_length=7)
+
+    @field_validator("kind")
+    @classmethod
+    def _kind(cls, v: str) -> str:
+        if v not in VOICE_KINDS:
+            raise ValueError(f"Kind must be one of {sorted(VOICE_KINDS)}")
+        return v
+
+    @field_validator("language")
+    @classmethod
+    def _lang(cls, v: str) -> str:
+        return _check_voice_lang(v)
+
+    @field_validator("times")
+    @classmethod
+    def _times(cls, v: list[time]) -> list[time]:
+        return _clean_voice_times(v)
+
+    @field_validator("days")
+    @classmethod
+    def _days(cls, v: list[int]) -> list[int]:
+        return _clean_days(v)
+
+    @model_validator(mode="after")
+    def _custom_needs_message(self):
+        if self.kind == "custom" and not (self.message and self.message.strip()):
+            raise ValueError("Type the message to be spoken")
+        return self
+
+
+class VoiceReminderUpdate(BaseModel):
+    label: str | None = Field(default=None, min_length=1, max_length=100)
+    message: str | None = Field(default=None, max_length=500)
+    language: str | None = None
+    times: list[time] | None = Field(default=None, min_length=1, max_length=8)
+    days: list[int] | None = Field(default=None, min_length=1, max_length=7)
+    is_active: bool | None = None
+
+    @field_validator("language")
+    @classmethod
+    def _lang(cls, v: str | None) -> str | None:
+        return None if v is None else _check_voice_lang(v)
+
+    @field_validator("times")
+    @classmethod
+    def _times(cls, v: list[time] | None) -> list[time] | None:
+        return None if v is None else _clean_voice_times(v)
+
+    @field_validator("days")
+    @classmethod
+    def _days(cls, v: list[int] | None) -> list[int] | None:
+        return None if v is None else _clean_days(v)
+
+
+class VoiceReminderOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    elder_id: int
+    label: str
+    kind: str
+    message: str | None
+    language: str
+    times: list[str]
+    days: list[int]
+    is_active: bool
+    preview: str = ""  # what the elder will hear
+
+    @field_validator("times", mode="before")
+    @classmethod
+    def _split_times(cls, v):
+        return v.split(",") if isinstance(v, str) else v
+
+    @field_validator("days", mode="before")
+    @classmethod
+    def _split_days(cls, v):
+        return [int(d) for d in v] if isinstance(v, str) else v
+
+
+class VoiceCallOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    reminder_id: int | None
+    local_date: date
+    scheduled_time: time | None
+    attempt: int
+    status: str
+    language: str
+    message: str
+    detail: str | None
+    created_at: datetime
+
+
+class VoiceStatusIn(BaseModel):
+    """Sent by the calling service when a call ends."""
+    call_id: int
+    status: str  # answered | no_answer | failed
+    digit: str | None = None
+
+
+# ---------- Notifications ----------
+class NotificationOut(AlertOut):
+    elder_name: str
+    unread: bool = False
+
+
+class NotificationsOut(BaseModel):
+    unread: int
+    items: list[NotificationOut]
 
 
 class ResolveIn(BaseModel):

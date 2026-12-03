@@ -31,6 +31,7 @@ class Settings(BaseSettings):
     wellbeing_check_time: str = "21:00"  # elder's local time when the daily wellbeing rules run
     wellbeing_cooldown_days: int = 3  # the same rule won't alert again within this many days
     low_stock_days: int = 5  # warn the family when a medicine will run out within this many days
+    voice_retry_minutes: int = 10  # call again this long after an unanswered reminder call (once)
     default_timezone: str = "Asia/Kolkata"
 
     # Notifications: "console" logs every message; "live" uses real providers
@@ -41,6 +42,10 @@ class Settings(BaseSettings):
     ses_from_email: str = ""  # a sender address you verified in SES
     aws_access_key_id: str = ""
     aws_secret_access_key: str = ""
+
+    # SMS via Fast2SMS (used when NOTIFY_MODE=live). Get the key from fast2sms.com -> Dev API. Never commit it.
+    fast2sms_api_key: str = ""
+    fast2sms_route: str = "q"  # "q" = Quick SMS (no DLT needed, costs more). Switch after DLT approval.
 
     # Shared secret for IVR / missed-call provider webhooks
     webhook_secret: str = "change-me-webhook-secret"

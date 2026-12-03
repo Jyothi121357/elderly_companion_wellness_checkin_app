@@ -12,6 +12,7 @@ from app.config import get_settings
 from app.database import SessionLocal
 from app.services.escalation import run_escalation_cycle
 from app.services.medicines import run_medicine_cycle
+from app.services.voice import run_voice_cycle
 from app.services.wellbeing import run_wellbeing_cycle
 
 logger = logging.getLogger("scheduler")
@@ -24,6 +25,7 @@ def _job() -> None:
         run_escalation_cycle(db)
         run_medicine_cycle(db)
         run_wellbeing_cycle(db)
+        run_voice_cycle(db)
     finally:
         db.close()
 

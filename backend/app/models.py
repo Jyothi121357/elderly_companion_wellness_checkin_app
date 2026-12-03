@@ -76,6 +76,7 @@ class User(Base):
     role: Mapped[UserRole] = mapped_column(Enum(UserRole), default=UserRole.family)
     language: Mapped[str] = mapped_column(String(10), default="en")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    alerts_seen_at: Mapped[datetime | None] = mapped_column(DateTime)  # last time they opened Notifications
 
     care_links: Mapped[list["CareLink"]] = relationship(back_populates="user", cascade="all, delete-orphan")
 
@@ -91,6 +92,12 @@ class Elder(Base):
     language: Mapped[str] = mapped_column(String(10), default="en")
     timezone: Mapped[str] = mapped_column(String(50), default="Asia/Kolkata")
     checkin_deadline: Mapped[time] = mapped_column(Time, default=time(10, 0))
+    # Details the family keeps handy (People page)
+    address: Mapped[str | None] = mapped_column(Text)
+    date_of_birth: Mapped[date | None] = mapped_column(Date)
+    doctor_name: Mapped[str | None] = mapped_column(String(100))
+    doctor_phone: Mapped[str | None] = mapped_column(String(20))
+    notes: Mapped[str | None] = mapped_column(Text)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
@@ -99,6 +106,7 @@ class Elder(Base):
     )
     care_links: Mapped[list["CareLink"]] = relationship(back_populates="elder", cascade="all, delete-orphan")
     medicines: Mapped[list["Medicine"]] = relationship(back_populates="elder", cascade="all, delete-orphan")
+    voice_reminders: Mapped[list["VoiceReminder"]] = relationship(back_populates="elder", cascade="all, delete-orphan")
 
 
 class CareLink(Base):
@@ -240,6 +248,55 @@ class MedicineLog(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
     medicine: Mapped[Medicine] = relationship(back_populates="logs")
+
+
+class VoiceReminder(Base):
+    """A phone call at set times that speaks a message in the elder's language (for elders who can't read)."""
+
+    __tablename__ = "voice_reminders"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    elder_id: Mapped[int] = mapped_column(ForeignKey("elders.id"), index=True)
+    label: Mapped[str] = mapped_column(String(100))
+    kind: Mapped[str] = mapped_column(String(20), default="checkin")  # checkin | medicine | custom
+    message: Mapped[str | None] = mapped_column(Text)  # only for kind=custom
+    language: Mapped[str] = mapped_column(String(10), default="en")
+    times: Mapped[str] = mapped_column(String(100))  # elder's local times, e.g. "08:00,21:00"
+    days: Mapped[str] = mapped_column(String(7), default="0123456")  # 0=Monday ... 6=Sunday
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+    elder: Mapped[Elder] = relationship(back_populates="voice_reminders")
+    calls: Mapped[list["VoiceCall"]] = relationship(back_populates="reminder", cascade="all, delete-orphan")
+
+    def time_list(self) -> list[time]:
+        return [time.fromisoformat(t) for t in self.times.split(",") if t]
+
+    def day_list(self) -> list[int]:
+        return [int(d) for d in self.days]
+
+
+class VoiceCall(Base):
+    """Every reminder call placed, and what happened (answered, pressed 1, no answer...)."""
+
+    __tablename__ = "voice_calls"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    reminder_id: Mapped[int | None] = mapped_column(ForeignKey("voice_reminders.id"), index=True)
+    elder_id: Mapped[int] = mapped_column(ForeignKey("elders.id"), index=True)
+    local_date: Mapped[date] = mapped_column(Date, index=True)
+    scheduled_time: Mapped[time | None] = mapped_column(Time)
+    attempt: Mapped[int] = mapped_column(Integer, default=1)
+    # logged (test mode) | calling | answered | pressed_1 | no_answer | failed | not_configured
+    status: Mapped[str] = mapped_column(String(20), default="calling")
+    language: Mapped[str] = mapped_column(String(10), default="en")
+    message: Mapped[str] = mapped_column(Text)
+    detail: Mapped[str | None] = mapped_column(Text)
+    family_alerted: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+    reminder: Mapped[VoiceReminder | None] = relationship(back_populates="calls")
 
 
 class OtpCode(Base):

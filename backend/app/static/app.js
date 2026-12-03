@@ -5,7 +5,7 @@
 const $app = document.getElementById("app");
 const MOODS = { good: ["😊", "Good"], okay: ["😐", "Okay"], low: ["😟", "Not great"] };
 const ALERT_TITLES = { missed_checkin: "Missed check-in", sos: "SOS pressed", fall: "Possible fall", wellbeing: "Wellbeing" };
-const RULE_TITLES = { low_mood: "Low mood for 3 days", missed_medicine: "Missed medicines", poor_sleep: "Poor sleep this week", repeated_pain: "Pain 3 days in a row", low_stock: "Medicine running low", out_of_stock: "Medicine finished" };
+const RULE_TITLES = { low_mood: "Low mood for 3 days", missed_medicine: "Missed medicines", poor_sleep: "Poor sleep this week", repeated_pain: "Pain 3 days in a row", low_stock: "Medicine running low", out_of_stock: "Medicine finished", voice_unanswered: "Reminder call not answered" };
 const DOSE_LABELS = { taken: "Taken", missed: "Missed", due: "Due now", upcoming: "Later today" }; const CHANNEL_NAMES = { whatsapp: "WhatsApp", sms: "SMS", voice: "Voice call", push: "App reminder", email: "Email" };
 
 // ---------- Small helpers ----------
@@ -84,6 +84,9 @@ function route() {
   if (!user || page === "login") return renderLogin();
   if (user.role === "elder") return renderElder();
   if (page === "medicines") return renderMedicinesPage();
+  if (page === "voice") return renderVoicePage();
+  if (page === "people") return renderPeoplePage();
+  if (page === "notifications") return renderNotificationsPage();
   return renderFamily();
 }
 window.addEventListener("hashchange", route);
@@ -207,8 +210,9 @@ function renderLogin() {
     document.getElementById("sentTo").textContent = prettyTarget(res.sent_to);
     const note = document.getElementById("devNote");
     if (res.dev_otp) {
-      const failed = res.email_sent === false
-        ? `We couldn't email the code (${res.email_error || "see the server terminal"}). ` : "";
+      const how = target.email ? "email" : "text (SMS)";
+      const failed = res.delivered === false
+        ? `We couldn't ${how} the code (${res.delivery_error || "see the server terminal"}). ` : "";
       note.textContent = `${failed}Demo mode: your code is ${res.dev_otp}, and we've filled it in.`;
       note.classList.remove("hidden");
       codeInput.value = res.dev_otp;
@@ -437,7 +441,7 @@ function watchForFalls(elderId) {
   window.addEventListener("hashchange", () => window.removeEventListener("devicemotion", onMotion), { once: true });
 }
 
-// ---------- Family dashboard ----------
+// ---------- Family pages: shared top bar ----------
 // Loads the family's elders and picks the selected one. Returns null if there are none yet.
 async function loadElders() {
   let elders;
@@ -449,7 +453,10 @@ async function loadElders() {
   return { elders, selected };
 }
 
-// Top bar shared by the family pages. `active` is "family" or "medicines".
+const BELL_ICON = `<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor"
+  d="M12 22a2.5 2.5 0 0 0 2.45-2h-4.9A2.5 2.5 0 0 0 12 22Zm7-6V11a7 7 0 0 0-5.5-6.84V3.5a1.5 1.5 0 0 0-3 0v.66A7 7 0 0 0 5 11v5l-1.7 1.7A1 1 0 0 0 4 19.4h16a1 1 0 0 0 .7-1.7L19 16Z"/></svg>`;
+
+// Top bar shared by the family pages. `active` is the current page name.
 function famHeader(elders, selected, active) {
   const user = store.get("user");
   const tab = (page, label) =>
@@ -457,8 +464,12 @@ function famHeader(elders, selected, active) {
   return `
     <header class="fam-head">
       <div class="brand"><span class="brand-dot"></span>Elder Companion</div>
-      <nav class="top-nav" aria-label="Main">${tab("family", "Dashboard")}${tab("medicines", "💊 Medicines")}</nav>
+      <nav class="top-nav" aria-label="Main">
+        ${tab("family", "Dashboard")}${tab("medicines", "💊 Medicines")}${tab("voice", "📞 Voice reminders")}${tab("people", "👥 People")}
+      </nav>
       <div class="head-right">
+        <a href="#/notifications" class="bell" ${active === "notifications" ? 'aria-current="page"' : ""} aria-label="Notifications">
+          ${BELL_ICON}<span class="badge hidden" id="bellCount"></span></a>
         ${elders.length > 1 ? `<select id="pick" aria-label="Choose elder">${elders.map(e => `<option value="${e.id}" ${e.id === selected ? "selected" : ""}>${esc(e.name)}</option>`).join("")}</select>` : ""}
         <button class="btn ghost small" id="addElder">Add another elder</button>
         <span class="muted">${esc(user.name || user.phone || user.email)}</span>
@@ -467,28 +478,46 @@ function famHeader(elders, selected, active) {
     </header>`;
 }
 
+function setBell(count) {
+  const badge = document.getElementById("bellCount");
+  if (!badge) return;
+  badge.textContent = count > 99 ? "99+" : String(count);
+  badge.classList.toggle("hidden", !count);
+  document.querySelector(".bell")?.setAttribute("aria-label", count ? `Notifications, ${count} new` : "Notifications");
+}
+
+async function refreshBell() {
+  try { setBell((await api("/notifications/count")).unread); } catch { /* not essential */ }
+}
+
 function wireFamHeader() {
   document.getElementById("logout").addEventListener("click", logout);
   document.getElementById("addElder").addEventListener("click", renderSetup);
   const pick = document.getElementById("pick");
   if (pick) pick.addEventListener("change", () => { store.set("selectedElder", Number(pick.value)); route(); });
+  refreshBell();
+  timers.push(setInterval(refreshBell, 30000));
+}
+
+// Builds a family page: top bar + the page's own content. Returns the selected elder (or null).
+async function famPage(active, bodyHtml) {
+  const data = await loadElders();
+  if (!data) return null;
+  let elder;
+  try { elder = await api(`/elders/${data.selected}`); } catch (err) { toast(err.message, true); return null; }
+  $app.innerHTML = famHeader(data.elders, data.selected, active) + bodyHtml(elder);
+  wireFamHeader();
+  return elder;
 }
 
 async function renderMedicinesPage() {
-  const data = await loadElders();
-  if (!data) return;
-  const { elders, selected } = data;
-  let elder;
-  try { elder = await api(`/elders/${selected}`); } catch (err) { toast(err.message, true); return; }
-  $app.innerHTML = `
-    ${famHeader(elders, selected, "medicines")}
-    <div class="meds-page">
-      <h1>${esc(elder.name)}'s medicines</h1>
-      <p class="muted">Add every medicine ${esc(elder.name)} takes. Fill in the tablets in hand to get a warning before it runs out.</p>
+  const elder = await famPage("medicines", e => `
+    <div class="page">
+      <h1>${esc(e.name)}'s medicines</h1>
+      <p class="muted">Add every medicine ${esc(e.name)} takes. Fill in the tablets in hand to get a warning before it runs out.</p>
       <div class="panel" id="medicines"></div>
-    </div>`;
-  wireFamHeader();
-  renderMedicines(elder, true);
+    </div>`);
+  if (elder) renderMedicines(elder, true);
 }
 
 async function renderFamily() {
@@ -507,8 +536,7 @@ async function renderFamily() {
         <section><h2>Alerts</h2><div id="alerts"></div></section>
       </div>
       <div class="fam-side">
-        <section><h2>Who gets alerted</h2><div class="panel" id="contacts"></div></section>
-        <section><h2>Daily check-in time</h2><div class="panel" id="settings"></div></section>
+        <section><h2>People</h2><div class="panel" id="peopleSummary"></div></section>
       </div>
     </div>`;
 
@@ -530,7 +558,8 @@ async function refreshFamily(id, full) {
   renderWeek(status, checkins);
   renderAlerts(elder, alerts);
   renderDoses(doses);
-  if (full) { renderContacts(elder); renderSettings(elder); }
+  if (full) renderPeopleSummary(elder);
+  refreshBell();
 }
 
 function renderStatus(elder, s) {
@@ -597,40 +626,57 @@ function renderWeek(s, checkins) {
   document.getElementById("week").innerHTML = cells.join("");
 }
 
-function renderAlerts(elder, alerts) {
-  const box = document.getElementById("alerts");
-  const active = alerts.filter(a => a.status !== "resolved");
-  const past = alerts.filter(a => a.status === "resolved").slice(0, 5);
-  if (!alerts.length) { box.innerHTML = `<div class="panel empty">No alerts yet. When something needs your attention, it shows up here.</div>`; return; }
-  const contactName = to => (elder.contacts.find(c => c.phone === to || c.email === to) || {}).name || (to === elder.phone ? elder.name : to);
-  box.innerHTML = [...active, ...past].map(a => `
-    <article class="alert-item ${a.status}">
+// ---------- Alert cards (dashboard + notifications page) ----------
+const STATUS_TAGS = { open: "Needs attention", acknowledged: "Someone is on it", resolved: "Handled" };
+
+function alertTitle(a) { return (a.rule && RULE_TITLES[a.rule]) || ALERT_TITLES[a.type] || "Alert"; }
+
+// One alert as a card. `nameFor(address)` turns a phone/email into a person's name.
+function alertCard(a, nameFor, { elderName = null, unread = false } = {}) {
+  const showMessage = a.type === "wellbeing" || elderName;  // the notifications page shows every message
+  return `
+    <article class="alert-item ${a.status} ${unread ? "unread" : ""}">
       <div class="alert-top">
-        <h3>${(a.rule && RULE_TITLES[a.rule]) || ALERT_TITLES[a.type]} <span class="muted" style="font-weight:400;font-size:.95rem">${dayOf(a.created_at)}, ${timeOf(a.created_at)}</span></h3>
-        <span class="tag ${a.status}">${{ open: "Needs attention", acknowledged: "Someone is on it", resolved: "Handled" }[a.status]}</span>
+        <h3>${unread ? '<span class="new-dot" title="New"></span>' : ""}${alertTitle(a)}
+          <span class="muted" style="font-weight:400;font-size:.95rem">${elderName ? esc(elderName) + ", " : ""}${dayOf(a.created_at)}, ${timeOf(a.created_at)}</span></h3>
+        <span class="tag ${a.status}">${STATUS_TAGS[a.status]}</span>
       </div>
-      ${a.type === "wellbeing" ? `<p>${esc(a.message)}</p>` : ""}
+      ${showMessage ? `<p class="alert-msg">${esc((a.message || "").split("\n")[0])}</p>` : ""}
       ${a.resolution_note ? `<p class="muted">${esc(a.resolution_note)}</p>` : ""}
-      ${a.events.length ? `<ol class="ladder">${a.events.map(ev => `
+      ${a.events.length ? `<details class="told"><summary>Who was told (${a.events.filter(e => e.success).length})</summary>
+        <ol class="ladder">${a.events.map(ev => `
         <li><span class="muted">${timeOf(ev.created_at)}</span>
-          <span>${CHANNEL_NAMES[ev.channel] || esc(ev.channel)} to ${esc(contactName(ev.recipient))}</span>
-          <span class="${ev.success ? "ok" : "fail"}">${ev.success ? "sent" : "failed"}</span></li>`).join("")}</ol>` : ""}
+          <span>${CHANNEL_NAMES[ev.channel] || esc(ev.channel)} to ${esc(nameFor(ev.recipient))}</span>
+          <span class="${ev.success ? "ok" : "fail"}">${ev.success ? "sent" : "failed"}</span></li>`).join("")}</ol></details>` : ""}
       ${a.status !== "resolved" ? `<div class="alert-actions">
         ${a.status === "open" ? `<button class="btn small" data-ack="${a.id}">I'm handling this</button>` : ""}
         <button class="btn ghost small" data-resolve="${a.id}">Mark as handled</button></div>` : ""}
-    </article>`).join("");
+    </article>`;
+}
 
+function wireAlertActions(box, onChange) {
   box.querySelectorAll("[data-ack]").forEach(b => b.addEventListener("click", async () => {
     b.disabled = true;
-    try { await api(`/alerts/${b.dataset.ack}/acknowledge`, { method: "POST" }); toast("Got it. Other contacts won't be alerted."); refreshFamily(elder.id, false); }
+    try { await api(`/alerts/${b.dataset.ack}/acknowledge`, { method: "POST" }); toast("Got it. Other contacts won't be alerted."); onChange(); }
     catch (err) { toast(err.message, true); b.disabled = false; }
   }));
   box.querySelectorAll("[data-resolve]").forEach(b => b.addEventListener("click", async () => {
     const note = prompt("What happened? (optional)", "Called them, all fine") ?? null;
     b.disabled = true;
-    try { await api(`/alerts/${b.dataset.resolve}/resolve`, { method: "POST", body: { note } }); toast("Marked as handled."); refreshFamily(elder.id, false); }
+    try { await api(`/alerts/${b.dataset.resolve}/resolve`, { method: "POST", body: { note } }); toast("Marked as handled."); onChange(); }
     catch (err) { toast(err.message, true); b.disabled = false; }
   }));
+}
+
+function renderAlerts(elder, alerts) {
+  const box = document.getElementById("alerts");
+  const active = alerts.filter(a => a.status !== "resolved");
+  const past = alerts.filter(a => a.status === "resolved").slice(0, 3);
+  if (!alerts.length) { box.innerHTML = `<div class="panel empty">No alerts yet. When something needs your attention, it shows up here.</div>`; return; }
+  const nameFor = to => (elder.contacts.find(c => c.phone === to || c.email === to) || {}).name || (to === elder.phone ? elder.name : to);
+  box.innerHTML = [...active, ...past].map(a => alertCard(a, nameFor)).join("") +
+    `<p class="see-all"><a href="#/notifications" class="link">See all notifications</a></p>`;
+  wireAlertActions(box, () => refreshFamily(elder.id, false));
 }
 
 // ---------- Medicines ----------
@@ -764,66 +810,300 @@ async function renderMedicines(elder, formOpen = false) {
   });
 }
 
-function renderContacts(elder) {
-  const box = document.getElementById("contacts");
+// ---------- Dashboard side: short people summary ----------
+function renderPeopleSummary(elder) {
+  const box = document.getElementById("peopleSummary");
   box.innerHTML = `
-    ${elder.contacts.length ? elder.contacts.map(c => `
-      <div class="contact">
-        <div class="who"><span class="prio" title="Alerted ${c.priority === 1 ? "first" : "in order " + c.priority}">${c.priority}</span>
-          <div><b>${esc(c.name)}</b><small>${esc(c.phone)}${c.relation ? ", " + esc(c.relation) : ""}</small><small>${c.email ? esc(c.email) : "No email: add one to get alerts"}</small></div></div>
-        <button class="link" data-del="${c.id}" aria-label="Remove ${esc(c.name)}">Remove</button>
-      </div>`).join("") : `<p class="empty">No one will be alerted yet. Add at least one contact.</p>`}
-    <p class="muted" style="font-size:.9rem;margin-top:.6rem">Number 1 is alerted first, 30 minutes after a missed check-in. SOS and falls alert everyone at once.</p>
-    <details class="add"><summary>Add a contact</summary>
-      <form id="addContact">
-        <div class="field"><label for="cName">Name</label><input id="cName" required></div>
-        <div class="field"><label for="cPhone">Phone</label><input id="cPhone" inputmode="tel" required></div>
-        <div class="field"><label for="cEmail">Email for alerts</label><input id="cEmail" type="email" placeholder="name@example.com"></div>
-        <div class="row">
-          <div class="field"><label for="cRel">Relation</label><input id="cRel" placeholder="Neighbour"></div>
-          <div class="field"><label for="cPrio">Order</label><input id="cPrio" type="number" min="1" max="10" value="${elder.contacts.length + 1}"></div>
-        </div>
-        <button class="btn small" type="submit">Add contact</button>
-      </form>
-    </details>`;
-  box.querySelectorAll("[data-del]").forEach(b => b.addEventListener("click", async () => {
-    if (!confirm("Remove this contact? They will stop getting alerts.")) return;
-    try { await api(`/elders/${elder.id}/contacts/${b.dataset.del}`, { method: "DELETE" }); toast("Contact removed."); refreshFamily(elder.id, true); }
-    catch (err) { toast(err.message, true); }
-  }));
-  document.getElementById("addContact").addEventListener("submit", async e => {
+    <p><b>Check-in by:</b> ${fmtDeadline(elder.checkin_deadline)}</p>
+    ${elder.contacts.length ? `<ol class="mini-contacts">${elder.contacts.map(c => `
+      <li><span class="prio">${c.priority}</span><span><b>${esc(c.name)}</b>${c.relation ? `, ${esc(c.relation)}` : ""}</span></li>`).join("")}</ol>`
+      : `<p class="empty">No caregivers yet. Nobody will be alerted.</p>`}
+    <a href="#/people" class="link">Edit details and caregivers</a>`;
+}
+
+// ---------- People page: elder details + caregivers ----------
+const LANGS = { en: "English", kn: "Kannada", hi: "Hindi", ta: "Tamil", te: "Telugu", ml: "Malayalam", mr: "Marathi", bn: "Bengali" };
+
+function ageFrom(dob) {
+  if (!dob) return "";
+  const [y, m, d] = dob.split("-").map(Number), now = new Date();
+  let age = now.getFullYear() - y;
+  if (now.getMonth() + 1 < m || (now.getMonth() + 1 === m && now.getDate() < d)) age -= 1;
+  return age >= 0 ? `${age} years old` : "";
+}
+
+async function renderPeoplePage() {
+  const elder = await famPage("people", e => `
+    <div class="page">
+      <h1>People</h1>
+      <p class="muted">Details about ${esc(e.name)} and everyone who looks after them.</p>
+      <section><h2>About ${esc(e.name)}</h2><div class="panel" id="elderDetails"></div></section>
+      <section><h2>Who takes care</h2><div class="panel" id="caregivers"></div></section>
+    </div>`);
+  if (!elder) return;
+  renderElderDetails(elder);
+  renderCaregivers(elder);
+}
+
+function renderElderDetails(elder) {
+  const box = document.getElementById("elderDetails");
+  const opt = (v, label, cur) => `<option value="${v}" ${v === cur ? "selected" : ""}>${label}</option>`;
+  box.innerHTML = `
+    <form id="detailsForm">
+      <div class="row">
+        <div class="field"><label for="dName">Name</label><input id="dName" value="${esc(elder.name)}" required></div>
+        <div class="field"><label>Mobile</label><input value="${esc(elder.phone)}" disabled>
+          <small class="muted">${elder.has_app ? "Uses the app with this number." : "Hasn't logged in yet. They log in with this number."}</small></div>
+      </div>
+      <div class="row">
+        <div class="field"><label for="dLang">Language</label>
+          <select id="dLang">${Object.entries(LANGS).map(([k, v]) => opt(k, v, elder.language)).join("")}</select></div>
+        <div class="field"><label for="dTime">Daily check-in by</label><input id="dTime" type="time" value="${elder.checkin_deadline.slice(0, 5)}" required></div>
+      </div>
+      <div class="row">
+        <div class="field"><label for="dDob">Date of birth</label><input id="dDob" type="date" value="${elder.date_of_birth || ""}">
+          <small class="muted" id="dAge">${ageFrom(elder.date_of_birth)}</small></div>
+        <div class="field"><label for="dDoc">Doctor's name</label><input id="dDoc" value="${esc(elder.doctor_name || "")}" placeholder="Dr. Rao"></div>
+      </div>
+      <div class="row">
+        <div class="field"><label for="dDocPhone">Doctor's phone</label><input id="dDocPhone" inputmode="tel" value="${esc(elder.doctor_phone || "")}"></div>
+        <div class="field"></div>
+      </div>
+      <div class="field"><label for="dAddr">Address</label><textarea id="dAddr" rows="2">${esc(elder.address || "")}</textarea></div>
+      <div class="field"><label for="dNotes">Notes for the family</label>
+        <textarea id="dNotes" rows="3" placeholder="For example: hard of hearing, keeps spare key with neighbour">${esc(elder.notes || "")}</textarea></div>
+      <button class="btn" type="submit">Save details</button>
+    </form>`;
+  document.getElementById("dDob").addEventListener("change", e => { document.getElementById("dAge").textContent = ageFrom(e.target.value); });
+  document.getElementById("detailsForm").addEventListener("submit", async e => {
     e.preventDefault();
     try {
-      await api(`/elders/${elder.id}/contacts`, {
-        method: "POST", body: {
-          name: val("cName").trim(), phone: val("cPhone"), email: val("cEmail").trim() || null, relation: val("cRel").trim() || null, priority: Number(val("cPrio")) || 1
-        }
-      });
-      toast("Contact added.");
-      refreshFamily(elder.id, true);
+      const updated = await api(`/elders/${elder.id}`, { method: "PATCH", body: {
+        name: val("dName").trim(), language: val("dLang"), checkin_deadline: val("dTime"),
+        date_of_birth: val("dDob") || null, doctor_name: val("dDoc"), doctor_phone: val("dDocPhone"),
+        address: val("dAddr"), notes: val("dNotes"),
+      } });
+      toast("Details saved.");
+      renderElderDetails(updated);
     } catch (err) { toast(err.message, true); }
   });
 }
 
-function renderSettings(elder) {
-  const box = document.getElementById("settings");
+function caregiverForm(prefix, c = {}, order = 1) {
+  return `
+    <div class="row">
+      <div class="field"><label for="${prefix}Name">Name</label><input id="${prefix}Name" value="${esc(c.name || "")}" required></div>
+      <div class="field"><label for="${prefix}Rel">Relation</label><input id="${prefix}Rel" value="${esc(c.relation || "")}" placeholder="Son, neighbour..."></div>
+    </div>
+    <div class="row">
+      <div class="field"><label for="${prefix}Phone">Mobile</label><input id="${prefix}Phone" inputmode="tel" value="${esc(c.phone ? c.phone.replace(/^\+91/, "") : "")}" required></div>
+      <div class="field"><label for="${prefix}Email">Email for alerts</label><input id="${prefix}Email" type="email" value="${esc(c.email || "")}" placeholder="name@example.com"></div>
+    </div>
+    <div class="field" style="max-width:10rem"><label for="${prefix}Prio">Alert order</label>
+      <input id="${prefix}Prio" type="number" min="1" max="10" value="${c.priority || order}"></div>`;
+}
+
+function readCaregiver(prefix) {
+  return { name: val(`${prefix}Name`).trim(), relation: val(`${prefix}Rel`).trim(), phone: val(`${prefix}Phone`),
+           email: val(`${prefix}Email`).trim(), priority: Number(val(`${prefix}Prio`)) || 1 };
+}
+
+async function renderCaregivers(elder) {
+  const box = document.getElementById("caregivers");
   box.innerHTML = `
-    <form id="settingsForm">
-      <div class="field">
-        <label for="deadline">${esc(elder.name)} should check in by</label>
-        <input id="deadline" type="time" value="${elder.checkin_deadline.slice(0, 5)}" required>
-      </div>
-      <button class="btn small" type="submit">Save time</button>
-    </form>
-    <p class="muted" style="font-size:.9rem;margin-top:.8rem">${elder.has_app ? `${esc(elder.name)} uses the app.` : `${esc(elder.name)} hasn't logged in yet. They can log in with ${esc(elder.phone)}, or check in with a press-1 call.`}</p>`;
-  document.getElementById("settingsForm").addEventListener("submit", async e => {
+    ${elder.contacts.length ? elder.contacts.map(c => `
+      <div class="med">
+        <div class="med-top">
+          <div class="who"><span class="prio" title="Alerted ${c.priority === 1 ? "first" : "in order " + c.priority}">${c.priority}</span>
+            <div><b>${esc(c.name)}</b>${c.relation ? ` <span class="muted">${esc(c.relation)}</span>` : ""}
+              <small>${esc(c.phone)}</small><small>${c.email ? esc(c.email) : "No email: add one to get email alerts"}</small></div></div>
+          <button class="link" data-del="${c.id}" aria-label="Remove ${esc(c.name)}">Remove</button>
+        </div>
+        <details class="add stock-add"><summary>Edit</summary>
+          <form data-edit="${c.id}">${caregiverForm(`e${c.id}`, c)}<button class="btn small" type="submit">Save</button></form>
+        </details>
+      </div>`).join("") : `<p class="empty">No caregivers yet. Add at least one person, or nobody will be alerted.</p>`}
+    <p class="muted" style="font-size:.9rem;margin:.6rem 0 0">Number 1 is told first when a check-in is missed, then number 2, and so on. SOS and falls alert everyone at once.</p>
+    <details class="add"><summary>Add a caregiver</summary>
+      <form id="addCaregiver">${caregiverForm("n", {}, elder.contacts.length + 1)}<button class="btn small" type="submit">Add caregiver</button></form>
+    </details>`;
+  const reload = async () => { renderCaregivers(await api(`/elders/${elder.id}`)); };
+  box.querySelectorAll("[data-del]").forEach(b => b.addEventListener("click", async () => {
+    if (!confirm("Remove this caregiver? They will stop getting alerts.")) return;
+    try { await api(`/elders/${elder.id}/contacts/${b.dataset.del}`, { method: "DELETE" }); toast("Caregiver removed."); reload(); }
+    catch (err) { toast(err.message, true); }
+  }));
+  box.querySelectorAll("[data-edit]").forEach(f => f.addEventListener("submit", async e => {
     e.preventDefault();
+    try { await api(`/elders/${elder.id}/contacts/${f.dataset.edit}`, { method: "PATCH", body: readCaregiver(`e${f.dataset.edit}`) }); toast("Saved."); reload(); }
+    catch (err) { toast(err.message, true); }
+  }));
+  document.getElementById("addCaregiver").addEventListener("submit", async e => {
+    e.preventDefault();
+    const c = readCaregiver("n");
     try {
-      await api(`/elders/${elder.id}`, { method: "PATCH", body: { checkin_deadline: val("deadline") } });
-      toast(`Saved. Check-in time is now ${fmtDeadline(val("deadline"))}.`);
-      refreshFamily(elder.id, true);
+      await api(`/elders/${elder.id}/contacts`, { method: "POST", body: { ...c, relation: c.relation || null, email: c.email || null } });
+      toast("Caregiver added."); reload();
     } catch (err) { toast(err.message, true); }
   });
+}
+
+// ---------- Voice reminders page ----------
+const VOICE_LANGS = { en: "English", hi: "Hindi", kn: "Kannada", ta: "Tamil", te: "Telugu" };
+const VOICE_KINDS = { checkin: "Daily check-in (press 1)", medicine: "Medicine reminder", custom: "My own message" };
+const DAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const CALL_STATUS = { logged: "Test mode (shown in the terminal)", calling: "Ringing", answered: "Answered",
+  pressed_1: "Answered and pressed 1", no_answer: "No answer", failed: "Couldn't call", not_configured: "Calling service not set up yet" };
+
+function daysText(days) {
+  if (days.length === 7) return "Every day";
+  if (days.join() === "0,1,2,3,4") return "Weekdays";
+  return days.map(d => DAY_NAMES[d]).join(", ");
+}
+
+async function renderVoicePage() {
+  const elder = await famPage("voice", e => `
+    <div class="page">
+      <h1>Voice reminders</h1>
+      <p class="muted">For anyone who finds reading hard: at the times you choose, ${esc(e.name)}'s phone rings and a voice speaks the message in their language.
+        If they don't answer, it rings once more, then the first caregiver is told.</p>
+      <div class="panel" id="voiceList"></div>
+      <section><h2>Recent calls</h2><div class="panel" id="voiceCalls"></div></section>
+    </div>`);
+  if (elder) { renderVoiceReminders(elder); renderVoiceCalls(elder); }
+}
+
+async function renderVoiceReminders(elder) {
+  const box = document.getElementById("voiceList");
+  let reminders;
+  try { reminders = await api(`/elders/${elder.id}/voice/reminders`); } catch (err) { toast(err.message, true); return; }
+  const defLang = VOICE_LANGS[elder.language] ? elder.language : "en";
+  box.innerHTML = `
+    ${reminders.length ? reminders.map(r => `
+      <div class="med ${r.is_active ? "" : "paused"}">
+        <div class="med-top">
+          <div><b>${esc(r.label)}</b> <span class="tag">${VOICE_KINDS[r.kind]}</span> <span class="tag">${VOICE_LANGS[r.language]}</span>
+            <small>${r.times.map(t => fmtDeadline(t)).join(", ")}, ${daysText(r.days)}${r.is_active ? "" : ", paused"}</small>
+            <p class="preview">They'll hear: "${esc(r.preview)}"</p></div>
+          <button class="link" data-delvoice="${r.id}" aria-label="Remove ${esc(r.label)}">Remove</button>
+        </div>
+        <div class="voice-actions">
+          <button class="btn ghost small" data-testcall="${r.id}">📞 Ring now (test)</button>
+          <button class="btn ghost small" data-toggle="${r.id}" data-on="${r.is_active}">${r.is_active ? "Pause" : "Turn on"}</button>
+        </div>
+      </div>`).join("") : `<p class="empty">No voice reminders yet. Add one below.</p>`}
+    <details class="add" ${reminders.length ? "" : "open"}><summary>Add a voice reminder</summary>
+      <form id="addVoice">
+        <div class="row">
+          <div class="field"><label for="vLabel">Name</label><input id="vLabel" placeholder="Morning check-in" required></div>
+          <div class="field"><label for="vKind">What should the call say?</label>
+            <select id="vKind">${Object.entries(VOICE_KINDS).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select></div>
+        </div>
+        <div class="row">
+          <div class="field"><label for="vLang">Language</label>
+            <select id="vLang">${Object.entries(VOICE_LANGS).map(([k, v]) => `<option value="${k}" ${k === defLang ? "selected" : ""}>${v}</option>`).join("")}</select></div>
+          <div class="field"><label for="vTimes">Times</label><input id="vTimes" placeholder="08:00, 21:00" required></div>
+        </div>
+        <fieldset class="days"><legend>Days</legend>
+          ${DAY_NAMES.map((d, i) => `<label class="day-pick"><input type="checkbox" value="${i}" checked> ${d}</label>`).join("")}</fieldset>
+        <div class="field hidden" id="vMsgField"><label for="vMsg">Message to speak (type it in the chosen language)</label>
+          <textarea id="vMsg" rows="3" placeholder="Amma, lunch is in the fridge. Please eat at 1 o'clock."></textarea></div>
+        <p class="muted" style="font-size:.9rem;margin:-.3rem 0 1rem">The ready-made Kannada, Hindi, Tamil and Telugu messages should be checked by a native speaker before real use.</p>
+        <button class="btn small" type="submit">Add voice reminder</button>
+      </form>
+    </details>`;
+  const reload = () => { renderVoiceReminders(elder); renderVoiceCalls(elder); };
+  document.getElementById("vKind").addEventListener("change", e => {
+    document.getElementById("vMsgField").classList.toggle("hidden", e.target.value !== "custom");
+  });
+  document.getElementById("addVoice").addEventListener("submit", async e => {
+    e.preventDefault();
+    const days = [...box.querySelectorAll(".day-pick input:checked")].map(i => Number(i.value));
+    if (!days.length) return toast("Choose at least one day.", true);
+    const times = val("vTimes").split(/[,\s]+/).filter(Boolean).map(t => t.padStart(5, "0"));
+    try {
+      await api(`/elders/${elder.id}/voice/reminders`, { method: "POST", body: {
+        label: val("vLabel").trim(), kind: val("vKind"), language: val("vLang"), times, days,
+        message: val("vKind") === "custom" ? val("vMsg").trim() : null } });
+      toast("Voice reminder added."); reload();
+    } catch (err) { toast(err.message, true); }
+  });
+  box.querySelectorAll("[data-delvoice]").forEach(b => b.addEventListener("click", async () => {
+    if (!confirm("Remove this voice reminder?")) return;
+    try { await api(`/elders/${elder.id}/voice/reminders/${b.dataset.delvoice}`, { method: "DELETE" }); toast("Removed."); reload(); }
+    catch (err) { toast(err.message, true); }
+  }));
+  box.querySelectorAll("[data-toggle]").forEach(b => b.addEventListener("click", async () => {
+    try {
+      await api(`/elders/${elder.id}/voice/reminders/${b.dataset.toggle}`, { method: "PATCH", body: { is_active: b.dataset.on !== "true" } });
+      reload();
+    } catch (err) { toast(err.message, true); }
+  }));
+  box.querySelectorAll("[data-testcall]").forEach(b => b.addEventListener("click", async () => {
+    b.disabled = true;
+    try {
+      const call = await api(`/elders/${elder.id}/voice/reminders/${b.dataset.testcall}/test`, { method: "POST" });
+      toast(call.status === "logged" ? "Test call shown in the server terminal." : `Call: ${CALL_STATUS[call.status] || call.status}`);
+      renderVoiceCalls(elder);
+    } catch (err) { toast(err.message, true); }
+    b.disabled = false;
+  }));
+}
+
+async function renderVoiceCalls(elder) {
+  const box = document.getElementById("voiceCalls");
+  let calls;
+  try { calls = await api(`/elders/${elder.id}/voice/calls?days=7`); } catch { return; }
+  box.innerHTML = calls.length ? `<ul class="dose-list">${calls.slice(0, 20).map(c => `
+    <li class="dose ${["no_answer", "failed"].includes(c.status) ? "missed" : (["answered", "pressed_1", "logged"].includes(c.status) ? "taken" : "")}">
+      <span class="dose-time">${dayOf(c.created_at)}<br><small class="muted">${timeOf(c.created_at)}</small></span>
+      <span class="dose-what">${c.attempt === 0 ? "Test call" : c.attempt === 2 ? "Second try" : "Reminder call"}
+        <small>${VOICE_LANGS[c.language] || c.language}: "${esc(c.message.slice(0, 90))}${c.message.length > 90 ? "..." : ""}"</small></span>
+      <span class="dose-status">${CALL_STATUS[c.status] || esc(c.status)}</span>
+    </li>`).join("")}</ul>` : `<p class="empty">No calls in the last 7 days.</p>`;
+}
+
+// ---------- Notifications page (the bell) ----------
+const NOTIF_FILTERS = {
+  all: ["All", () => true],
+  open: ["Needs attention", a => a.status !== "resolved"],
+  emergency: ["Emergencies", a => ["sos", "fall", "missed_checkin"].includes(a.type)],
+  medicine: ["Medicines", a => ["missed_medicine", "low_stock", "out_of_stock"].includes(a.rule)],
+  wellbeing: ["Wellbeing", a => ["low_mood", "poor_sleep", "repeated_pain"].includes(a.rule)],
+  calls: ["Calls", a => a.rule === "voice_unanswered"],
+};
+
+async function renderNotificationsPage() {
+  const elder = await famPage("notifications", () => `
+    <div class="page">
+      <h1>Notifications</h1>
+      <p class="muted">Every alert in one place: emergencies, missed check-ins, medicines, wellbeing and calls.</p>
+      <div class="chips" role="tablist">${Object.entries(NOTIF_FILTERS).map(([k, [label]], i) =>
+        `<button class="chip" role="tab" data-filter="${k}" aria-selected="${i === 0}">${label}</button>`).join("")}</div>
+      <div id="notifList"></div>
+    </div>`);
+  if (!elder) return;
+  let filter = "all", data;
+  const list = document.getElementById("notifList");
+  const nameFor = to => (elder.contacts.find(c => c.phone === to || c.email === to) || {}).name || (to === elder.phone ? elder.name : to);
+  function draw() {
+    const items = data.items.filter(NOTIF_FILTERS[filter][1]);
+    list.innerHTML = items.length
+      ? items.map(a => alertCard(a, nameFor, { elderName: a.elder_name, unread: a.unread })).join("")
+      : `<div class="panel empty">Nothing here. You're all caught up.</div>`;
+    wireAlertActions(list, load);
+  }
+  async function load() {
+    try { data = await api("/notifications?limit=200"); } catch (err) { toast(err.message, true); return; }
+    draw();
+    if (data.unread) { api("/notifications/seen", { method: "POST" }).then(() => setBell(0)).catch(() => {}); }
+  }
+  document.querySelectorAll(".chip").forEach(c => c.addEventListener("click", () => {
+    filter = c.dataset.filter;
+    document.querySelectorAll(".chip").forEach(x => x.setAttribute("aria-selected", x === c));
+    draw();
+  }));
+  await load();
 }
 
 function renderSetup() {

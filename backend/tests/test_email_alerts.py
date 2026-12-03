@@ -81,8 +81,8 @@ def test_failed_login_email_is_reported(client, live_ses, monkeypatch):
     monkeypatch.setattr(get_settings(), "ses_from_email", "")
     res = client.post("/auth/request-otp", json={"email": "someone@example.com"})
     # demo mode: still returns the on-screen code, but says the email didn't go out
-    assert res.status_code == 200 and res.json()["email_sent"] is False and res.json()["dev_otp"]
-    assert "SES_FROM_EMAIL" in res.json()["email_error"]
+    assert res.status_code == 200 and res.json()["delivered"] is False and res.json()["dev_otp"]
+    assert "SES_FROM_EMAIL" in res.json()["delivery_error"]
     monkeypatch.setattr(get_settings(), "otp_dev_mode", False)
     res = client.post("/auth/request-otp", json={"email": "someone@example.com"})
     assert res.status_code == 503

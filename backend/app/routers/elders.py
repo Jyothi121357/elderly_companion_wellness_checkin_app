@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models import CareLink, Elder, EmergencyContact, User, UserRole
-from app.schemas import ContactIn, ContactOut, ElderCreate, ElderOut, ElderUpdate
+from app.schemas import ContactIn, ContactOut, ContactUpdate, ElderCreate, ElderOut, ElderUpdate
 from app.security import get_current_user, get_elder_or_404, require_family
 
 router = APIRouter(prefix="/elders", tags=["elders"])
@@ -70,8 +70,9 @@ def update_elder(elder_id: int, body: ElderUpdate, user: User = Depends(get_curr
                  db: Session = Depends(get_db)):
     elder = get_elder_or_404(db, user, elder_id)
     require_family(db, user, elder)
+    clearable = {"address", "date_of_birth", "doctor_name", "doctor_phone", "notes"}
     for field, value in body.model_dump(exclude_unset=True).items():
-        if value is not None:
+        if value is not None or field in clearable:  # optional details can be cleared
             setattr(elder, field, value)
     db.commit()
     db.refresh(elder)
@@ -93,6 +94,24 @@ def add_contact(elder_id: int, body: ContactIn, user: User = Depends(get_current
         raise HTTPException(status_code=400, detail="Maximum 10 emergency contacts")
     contact = EmergencyContact(elder_id=elder.id, **body.model_dump())
     db.add(contact)
+    db.commit()
+    db.refresh(contact)
+    return contact
+
+
+@router.patch("/{elder_id}/contacts/{contact_id}", response_model=ContactOut)
+def update_contact(elder_id: int, contact_id: int, body: ContactUpdate, user: User = Depends(get_current_user),
+                   db: Session = Depends(get_db)):
+    elder = get_elder_or_404(db, user, elder_id)
+    require_family(db, user, elder)
+    contact = db.get(EmergencyContact, contact_id)
+    if contact is None or contact.elder_id != elder.id:
+        raise HTTPException(status_code=404, detail="Contact not found")
+    for field, value in body.model_dump(exclude_unset=True).items():
+        if field in ("relation", "email"):
+            setattr(contact, field, value or None)  # these can be cleared
+        elif value is not None:
+            setattr(contact, field, value)
     db.commit()
     db.refresh(contact)
     return contact

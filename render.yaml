@@ -38,3 +38,6 @@ services:
         sync: false
       - key: AWS_SECRET_ACCESS_KEY
         sync: false
+      # For real SMS: add your Fast2SMS key in the Render dashboard (needs NOTIFY_MODE=live)
+      - key: FAST2SMS_API_KEY
+        sync: false

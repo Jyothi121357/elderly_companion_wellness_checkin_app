@@ -12,9 +12,9 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.database import get_db
-from app.models import CheckInMethod, Elder
+from app.models import CheckInMethod, Elder, VoiceCall, utcnow
 from app.routers.checkins import record_checkin
-from app.schemas import CheckInCreate, IvrCheckIn
+from app.schemas import CheckInCreate, IvrCheckIn, VoiceStatusIn
 
 router = APIRouter(prefix="/webhooks", tags=["webhooks"])
 
@@ -34,3 +34,25 @@ def ivr_checkin(body: IvrCheckIn, x_webhook_secret: str = Header(default=""), db
     for elder in elders:
         record_checkin(db, elder, CheckInCreate(method=body.method))
     return {"ok": True, "checked_in": True, "elder_ids": [e.id for e in elders]}
+
+
+@router.post("/voice/status")
+def voice_status(body: VoiceStatusIn, x_webhook_secret: str = Header(default=""), db: Session = Depends(get_db)):
+    """The calling service tells us how a reminder call went. Pressing 1 on a check-in call = checked in."""
+    if not hmac.compare_digest(x_webhook_secret, get_settings().webhook_secret):
+        raise HTTPException(status_code=401, detail="Invalid webhook secret")
+    call = db.get(VoiceCall, body.call_id)
+    if call is None:
+        raise HTTPException(status_code=404, detail="Unknown call")
+    if body.status not in ("answered", "no_answer", "failed"):
+        raise HTTPException(status_code=400, detail="Status must be answered, no_answer or failed")
+    call.status = body.status
+    checked_in = False
+    if body.status == "answered" and body.digit == "1":
+        call.status = "pressed_1"
+        if call.reminder is not None and call.reminder.kind == "checkin":
+            record_checkin(db, call.reminder.elder, CheckInCreate(method=CheckInMethod.ivr))
+            checked_in = True
+    call.updated_at = utcnow()
+    db.commit()
+    return {"ok": True, "status": call.status, "checked_in": checked_in}

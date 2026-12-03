@@ -133,7 +133,7 @@ def test_email_login(client):
 
     res = client.post("/auth/request-otp", json={"email": " Priya@Example.com "})
     assert res.status_code == 200 and res.json()["sent_to"] == "priya@example.com"
-    assert res.json()["email_sent"] is True  # console mode "sends" by printing
+    assert res.json()["delivered"] is True  # console mode "sends" by printing
     code = res.json()["dev_otp"]
     assert client.post("/auth/verify-otp", json={"email": "priya@example.com", "code": "000000x"}).status_code in (400, 422)
     res = client.post("/auth/verify-otp", json={"email": "priya@example.com", "code": code, "name": "Priya"})
@@ -145,3 +145,24 @@ def test_email_login(client):
 def test_elder_phone_must_be_indian_mobile(client, family):
     res = client.post("/elders", headers=family["headers"], json={"name": "Amma", "phone": "+1 202 555 0123"})
     assert res.status_code == 422
+
+
+def test_people_details_and_edit_caregiver(client, family, elder):
+    eid = elder["id"]
+    res = client.patch(f"/elders/{eid}", headers=family["headers"], json={
+        "address": "12, 3rd Cross, Jayanagar", "date_of_birth": "1950-04-12",
+        "doctor_name": "Dr. Rao", "doctor_phone": "080 2345 6789", "notes": "Hard of hearing"})
+    data = res.json()
+    assert res.status_code == 200 and data["doctor_name"] == "Dr. Rao" and data["date_of_birth"] == "1950-04-12"
+    cleared = client.patch(f"/elders/{eid}", headers=family["headers"], json={"notes": ""}).json()
+    assert cleared["notes"] is None and cleared["doctor_name"] == "Dr. Rao"  # only notes cleared
+    assert client.patch(f"/elders/{eid}", headers=family["headers"], json={"date_of_birth": "2999-01-01"}).status_code == 422
+
+    contact = elder["contacts"][1]
+    url = f"/elders/{eid}/contacts/{contact['id']}"
+    res = client.patch(url, headers=family["headers"], json={"name": "Ravi Kumar", "email": "ravi@example.com", "priority": 3})
+    assert res.json()["name"] == "Ravi Kumar" and res.json()["email"] == "ravi@example.com" and res.json()["priority"] == 3
+    res = client.patch(url, headers=family["headers"], json={"email": ""})
+    assert res.json()["email"] is None
+    e = login(client, "9876500002")  # the elder can't edit caregivers
+    assert client.patch(url, headers=e["headers"], json={"name": "X"}).status_code == 403

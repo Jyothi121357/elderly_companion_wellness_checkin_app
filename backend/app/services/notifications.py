@@ -88,12 +88,39 @@ class SesEmailProvider:
         return SendResult(True, f"SES message {resp['MessageId']}")
 
 
+class Fast2SmsProvider:
+    """Sends SMS to Indian mobile numbers through Fast2SMS."""
+
+    channel = "sms"
+    URL = "https://www.fast2sms.com/dev/bulkV2"
+
+    def send(self, to: str, message: str) -> SendResult:
+        import httpx  # imported here so the app runs without it in console mode
+        settings = get_settings()
+        if not settings.fast2sms_api_key:
+            return SendResult(False, "FAST2SMS_API_KEY is not set")
+        if not to.startswith("+91") or len(to) != 13:
+            return SendResult(False, "SMS only goes to Indian (+91) mobile numbers")
+        resp = httpx.post(self.URL, headers={"authorization": settings.fast2sms_api_key},
+                          data={"route": settings.fast2sms_route, "message": message, "numbers": to[3:]},
+                          timeout=15)
+        try:
+            data = resp.json()
+        except ValueError:
+            data = {}
+        if resp.status_code == 200 and data.get("return") is True:
+            return SendResult(True, f"Fast2SMS request {data.get('request_id')}")
+        return SendResult(False, f"Fast2SMS error {resp.status_code}: {data.get('message') or resp.text[:200]}")
+
+
 def get_provider(channel: str) -> Provider:
     if get_settings().notify_mode == "console":
         return ConsoleProvider(channel)
     if channel == "email":
         return SesEmailProvider()
-    # TODO: plug in more real providers here (WhatsApp Business API, SMS, IVR voice call)
+    if channel == "sms":
+        return Fast2SmsProvider()
+    # TODO: plug in more real providers here (WhatsApp Business API, push notifications)
     return NotConfiguredProvider(channel)
 
 
@@ -111,6 +138,19 @@ def send_login_code_email(to: str, code: str) -> SendResult:
         return SendResult(False, f"{type(exc).__name__}: {exc}")
 
 
+def send_login_code_sms(to: str, code: str) -> SendResult:
+    """Text a login code to a mobile number. In console mode it's only printed in the terminal."""
+    message = f"Your Elder Companion login code is {code}. It expires in {get_settings().otp_expire_minutes} minutes."
+    if get_settings().notify_mode == "console":
+        logger.warning("[SMS -> %s] %s", to, message)
+        return SendResult(True, "printed in the terminal (NOTIFY_MODE=console)")
+    try:
+        return Fast2SmsProvider().send(to, message)
+    except Exception as exc:
+        logger.exception("Couldn't text login code to %s", to)
+        return SendResult(False, f"{type(exc).__name__}: {exc}")
+
+
 def channels_for_contact(contact: EmergencyContact) -> list[tuple[str, str]]:
     """(channel, address) pairs to try in order: email first if the contact has one."""
     targets = [("email", contact.email)] if contact.email else []
@@ -120,8 +160,10 @@ def channels_for_contact(contact: EmergencyContact) -> list[tuple[str, str]]:
 
 
 def notify(db: Session, alert: Alert, message: str, targets: list[tuple[str, str]],
-           contact: EmergencyContact | None = None) -> bool:
-    """Try each (channel, recipient) in order until one succeeds. Returns True if delivered."""
+           contact: EmergencyContact | None = None, every_channel: bool = False) -> bool:
+    """Try each (channel, recipient) in order until one succeeds. Returns True if delivered.
+    every_channel=True (emergencies): send on every channel instead of stopping at the first success."""
+    delivered = False
     for channel, recipient in targets:
         try:
             result = get_provider(channel).send(recipient, message)
@@ -138,8 +180,10 @@ def notify(db: Session, alert: Alert, message: str, targets: list[tuple[str, str
             detail=result.detail,
         ))
         if result.success:
-            return True
-    return False
+            delivered = True
+            if not every_channel:
+                break
+    return delivered
 
 
 def notify_elder(db: Session, alert: Alert, elder: Elder, message: str) -> bool:
@@ -147,8 +191,9 @@ def notify_elder(db: Session, alert: Alert, elder: Elder, message: str) -> bool:
     return notify(db, alert, message, [("push", elder.phone), ("voice", elder.phone)])
 
 
-def notify_contact(db: Session, alert: Alert, contact: EmergencyContact, message: str) -> bool:
-    return notify(db, alert, message, channels_for_contact(contact), contact)
+def notify_contact(db: Session, alert: Alert, contact: EmergencyContact, message: str,
+                   every_channel: bool = False) -> bool:
+    return notify(db, alert, message, channels_for_contact(contact), contact, every_channel)
 
 
 # ---------- Message templates ----------

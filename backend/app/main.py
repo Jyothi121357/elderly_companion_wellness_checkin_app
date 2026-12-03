@@ -10,8 +10,9 @@ from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.config import get_settings
-from app.database import Base, engine
-from app.routers import alerts, auth, checkins, elders, medicines, webhooks
+from app.database import engine
+from app.migrate import upgrade_database
+from app.routers import alerts, auth, checkins, elders, medicines, notifications, voice, webhooks
 from app.services.scheduler import start_scheduler, stop_scheduler
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -26,8 +27,8 @@ async def lifespan(app: FastAPI):
             raise RuntimeError("Set JWT_SECRET and WEBHOOK_SECRET before running in production")
         if settings.otp_dev_mode:
             raise RuntimeError("OTP_DEV_MODE must be false in production")
-    # Creates tables on startup. Switch to Alembic migrations before production.
-    Base.metadata.create_all(bind=engine)
+    # Creates new tables and adds new columns, keeping existing data (see app/migrate.py)
+    upgrade_database(engine)
     if settings.scheduler_enabled:
         start_scheduler()
     yield
@@ -43,7 +44,8 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-for r in (auth.router, elders.router, checkins.router, alerts.router, medicines.router, webhooks.router):
+for r in (auth.router, elders.router, checkins.router, alerts.router, medicines.router, voice.router,
+          notifications.router, webhooks.router):
     app.include_router(r)
 
 

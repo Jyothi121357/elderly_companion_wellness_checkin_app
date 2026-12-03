@@ -10,7 +10,7 @@ from app.database import get_db
 from app.models import Elder, User, UserRole
 from app.schemas import OtpRequest, OtpRequestResponse, OtpVerify, TokenResponse, UserOut
 from app.security import create_access_token, create_otp, get_current_user, verify_otp
-from app.services.notifications import send_login_code_email
+from app.services.notifications import send_login_code_email, send_login_code_sms
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 logger = logging.getLogger(__name__)
@@ -20,22 +20,21 @@ logger = logging.getLogger(__name__)
 def request_otp(body: OtpRequest, db: Session = Depends(get_db)):
     settings = get_settings()
     code = create_otp(db, body.target)
-    email_sent, email_error = None, None
-    if body.email:
-        result = send_login_code_email(body.email, code)
-        email_sent, email_error = result.success, (None if result.success else result.detail)
-        if not email_sent and not settings.otp_dev_mode:
-            raise HTTPException(status_code=503, detail="We couldn't send the email right now. Please try again.")
-    elif settings.otp_dev_mode:
-        logger.warning("DEV OTP for %s: %s", body.phone, code)
-    # TODO (production): send mobile codes by SMS, and rate-limit code requests
+    # Email codes go by email (AWS SES); mobile codes go by SMS (Fast2SMS)
+    result = send_login_code_email(body.email, code) if body.email else send_login_code_sms(body.phone, code)
+    if not result.success and not settings.otp_dev_mode:
+        how = "email" if body.email else "SMS"
+        raise HTTPException(status_code=503, detail=f"We couldn't send the {how} right now. Please try again.")
+    if settings.otp_dev_mode:
+        logger.warning("DEV OTP for %s: %s", body.target, code)
+    # TODO (production): rate-limit code requests per phone/email
     return OtpRequestResponse(
         message="Code sent",
         sent_to=body.target,
         expires_in_seconds=settings.otp_expire_minutes * 60,
         dev_otp=code if settings.otp_dev_mode else None,
-        email_sent=email_sent,
-        email_error=email_error if settings.otp_dev_mode else None,
+        delivered=result.success,
+        delivery_error=(None if result.success else result.detail) if settings.otp_dev_mode else None,
     )
 
 

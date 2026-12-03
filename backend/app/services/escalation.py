@@ -116,7 +116,7 @@ def raise_emergency(db: Session, elder: Elder, alert_type: AlertType,
     db.add(alert)
     db.flush()
     for contact in elder.contacts:
-        n.notify_contact(db, alert, contact, message)
+        n.notify_contact(db, alert, contact, message, every_channel=True)  # emergency: email AND SMS etc.
     alert.escalation_level = len(elder.contacts)
     alert.last_escalated_at = utcnow()
     db.commit()
