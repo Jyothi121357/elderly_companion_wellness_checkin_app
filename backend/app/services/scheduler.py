@@ -1,9 +1,10 @@
-"""Background scheduler that runs the escalation engine every minute.
+"""The every-minute checks: missed check-ins, medicines, wellbeing rules and spoken reminders.
 
-For a single server this in-process scheduler is enough. When the app runs on
-several servers, move this job to Celery beat (or a single worker) so it only
-runs once.
+On a normal server (your laptop, Render) a built-in background clock runs them every minute.
+On Vercel nothing keeps running between requests, so the clock is switched off and an outside
+service calls /cron/tick every minute instead (see app/routers/cron.py). Both run run_all_cycles().
 """
+import os
 import logging
 
 from apscheduler.schedulers.background import BackgroundScheduler
@@ -19,7 +20,7 @@ logger = logging.getLogger("scheduler")
 _scheduler: BackgroundScheduler | None = None
 
 
-def _job() -> None:
+def run_all_cycles() -> None:
     db = SessionLocal()
     try:
         run_escalation_cycle(db)
@@ -30,13 +31,21 @@ def _job() -> None:
         db.close()
 
 
+def on_serverless() -> bool:
+    """True on Vercel, where a background clock would be frozen between requests."""
+    return bool(os.environ.get("VERCEL"))
+
+
 def start_scheduler() -> None:
     global _scheduler
     if _scheduler is not None:
         return
+    if on_serverless():
+        logger.info("Running on Vercel: the built-in clock is off; /cron/tick is called from outside instead")
+        return
     interval = get_settings().scheduler_interval_seconds
     _scheduler = BackgroundScheduler(timezone="UTC")
-    _scheduler.add_job(_job, "interval", seconds=interval, id="escalation",
+    _scheduler.add_job(run_all_cycles, "interval", seconds=interval, id="escalation",
                        max_instances=1, coalesce=True)
     _scheduler.start()
     logger.info("Escalation scheduler started (every %ss)", interval)

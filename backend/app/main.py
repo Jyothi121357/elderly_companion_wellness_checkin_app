@@ -12,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from app.config import get_settings
 from app.database import engine
 from app.migrate import upgrade_database
-from app.routers import alerts, auth, checkins, elders, medicines, notifications, push, voice, webhooks
+from app.routers import alerts, auth, checkins, cron, elders, medicines, notifications, push, voice, webhooks
 from app.services.scheduler import start_scheduler, stop_scheduler
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -45,7 +45,7 @@ app.add_middleware(
 )
 
 for r in (auth.router, elders.router, checkins.router, alerts.router, medicines.router, voice.router,
-          notifications.router, push.router, webhooks.router):
+          notifications.router, push.router, cron.router, webhooks.router):
     app.include_router(r)
 
 

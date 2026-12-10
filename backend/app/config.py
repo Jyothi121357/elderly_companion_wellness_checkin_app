@@ -26,6 +26,9 @@ class Settings(BaseSettings):
     # Escalation engine
     scheduler_enabled: bool = True
     scheduler_interval_seconds: int = 60
+    # Servers that don't stay running (e.g. Vercel) can't use the built-in clock. Instead an outside
+    # service (e.g. cron-job.org) calls /cron/tick every minute with this secret.
+    cron_secret: str = ""
     escalation_step_minutes: int = 30
     medicine_missed_after_minutes: int = 60  # a dose not taken this long after its time counts as missed
     wellbeing_check_time: str = "21:00"  # elder's local time when the daily wellbeing rules run
