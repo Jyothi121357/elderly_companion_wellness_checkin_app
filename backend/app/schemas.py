@@ -537,6 +537,30 @@ class VoiceCallOut(BaseModel):
     created_at: datetime
 
 
+class VoicePromptOut(BaseModel):
+    """A reminder for the elder's screen to speak now, with its big Done button."""
+    id: int
+    label: str
+    kind: str
+    language: str
+    message: str
+    status: str  # pending (not spoken yet) | spoken
+    attempt: int  # 0 = test from the family, 1 = on time, 2 = repeat
+    scheduled_time: time | None
+    done_word: str  # the word on the Done button, in the elder's language
+
+
+class PushKeys(BaseModel):
+    p256dh: str = Field(min_length=1, max_length=200)
+    auth: str = Field(min_length=1, max_length=100)
+
+
+class PushSubscribeIn(BaseModel):
+    """What the browser's Push API gives back after the user allows notifications."""
+    endpoint: str = Field(min_length=10, max_length=2000)
+    keys: PushKeys
+
+
 class VoiceStatusIn(BaseModel):
     """Sent by the calling service when a call ends."""
     call_id: int

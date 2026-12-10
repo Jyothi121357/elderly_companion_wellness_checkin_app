@@ -251,7 +251,7 @@ class MedicineLog(Base):
 
 
 class VoiceReminder(Base):
-    """A phone call at set times that speaks a message in the elder's language (for elders who can't read)."""
+    """At set times the elder's phone/tablet speaks a message aloud in their language (for elders who can't read)."""
 
     __tablename__ = "voice_reminders"
 
@@ -277,7 +277,10 @@ class VoiceReminder(Base):
 
 
 class VoiceCall(Base):
-    """Every reminder call placed, and what happened (answered, pressed 1, no answer...)."""
+    """Every spoken reminder and what happened: spoken on the elder's device, Done tapped, or ignored.
+
+    (Named "call" because reminders started as phone calls; older rows may still have call statuses.)
+    """
 
     __tablename__ = "voice_calls"
 
@@ -287,8 +290,9 @@ class VoiceCall(Base):
     local_date: Mapped[date] = mapped_column(Date, index=True)
     scheduled_time: Mapped[time | None] = mapped_column(Time)
     attempt: Mapped[int] = mapped_column(Integer, default=1)
-    # logged (test mode) | calling | answered | pressed_1 | no_answer | failed | not_configured
-    status: Mapped[str] = mapped_column(String(20), default="calling")
+    # pending (waiting for the elder's device) | spoken | done | repeated | ignored
+    # (older phone-call rows: logged | calling | answered | pressed_1 | no_answer | failed | not_configured)
+    status: Mapped[str] = mapped_column(String(20), default="pending")
     language: Mapped[str] = mapped_column(String(10), default="en")
     message: Mapped[str] = mapped_column(Text)
     detail: Mapped[str | None] = mapped_column(Text)
@@ -297,6 +301,28 @@ class VoiceCall(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
     reminder: Mapped[VoiceReminder | None] = relationship(back_populates="calls")
+
+
+class PushSubscription(Base):
+    """A browser/phone that agreed to show reminder notifications (Web Push), for one user."""
+
+    __tablename__ = "push_subscriptions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    endpoint: Mapped[str] = mapped_column(Text, unique=True)
+    p256dh: Mapped[str] = mapped_column(String(200))
+    auth: Mapped[str] = mapped_column(String(100))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class ServerKey(Base):
+    """Small server secrets the app makes for itself on first start (e.g. the Web Push key pair)."""
+
+    __tablename__ = "server_keys"
+
+    name: Mapped[str] = mapped_column(String(50), primary_key=True)
+    value: Mapped[str] = mapped_column(Text)
 
 
 class OtpCode(Base):

@@ -20,7 +20,7 @@ logger = logging.getLogger(__name__)
 def request_otp(body: OtpRequest, db: Session = Depends(get_db)):
     settings = get_settings()
     code = create_otp(db, body.target)
-    # Email codes go by email (AWS SES); mobile codes go by SMS (Fast2SMS)
+    # Email codes go by email (Gmail or AWS SES); mobile codes go by SMS (Fast2SMS)
     result = send_login_code_email(body.email, code) if body.email else send_login_code_sms(body.phone, code)
     if not result.success and not settings.otp_dev_mode:
         how = "email" if body.email else "SMS"

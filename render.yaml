@@ -24,12 +24,19 @@ services:
         generateValue: true
       - key: ENVIRONMENT
         value: staging
+      # Testing stage: login codes also show on screen (needed for mobile-number logins until SMS is set up).
+      # Set to "false" in the Render dashboard before real users join.
       - key: OTP_DEV_MODE
         value: "true"
       - key: NOTIFY_MODE
-        value: console
-      # For real emails: set NOTIFY_MODE=live and add these in the Render dashboard
+        value: live
+      # Emails from Gmail: type these two in the Render dashboard
       # (never put the real values in this file - it's on GitHub)
+      - key: GMAIL_ADDRESS
+        sync: false
+      - key: GMAIL_APP_PASSWORD
+        sync: false
+      # Or AWS SES instead of Gmail (leave the Gmail values empty)
       - key: AWS_REGION
         value: ap-south-1
       - key: SES_FROM_EMAIL

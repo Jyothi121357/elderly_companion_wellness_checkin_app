@@ -1,4 +1,4 @@
-"""Voice reminders: the family sets up calls; the elder's phone rings and a voice speaks the message."""
+"""Voice reminders: the family sets them up; the elder's phone/tablet speaks them aloud with a Done button."""
 from datetime import timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
@@ -7,11 +7,12 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models import User, VoiceCall, VoiceReminder, utcnow
-from app.schemas import (VoiceCallOut, VoiceReminderIn, VoiceReminderOut, VoiceReminderUpdate,
-                         times_to_str)
+from app.schemas import (VoiceCallOut, VoicePromptOut, VoiceReminderIn, VoiceReminderOut,
+                         VoiceReminderUpdate, times_to_str)
 from app.security import get_current_user, get_elder_or_404, require_family
 from app.services.escalation import elder_local_now
-from app.services.voice import build_message, place_call
+from app.services.voice import (DONE_WORD, WAITING, build_message, create_prompt, due_prompts, mark_done,
+                                mark_spoken)
 
 router = APIRouter(prefix="/elders/{elder_id}/voice", tags=["voice reminders"])
 
@@ -83,21 +84,64 @@ def delete_reminder(elder_id: int, reminder_id: int, user: User = Depends(get_cu
 
 
 @router.post("/reminders/{reminder_id}/test", response_model=VoiceCallOut)
-def test_call(elder_id: int, reminder_id: int, user: User = Depends(get_current_user),
-              db: Session = Depends(get_db)):
-    """Ring the elder right now with this reminder, to try it out."""
+def test_reminder(elder_id: int, reminder_id: int, user: User = Depends(get_current_user),
+                  db: Session = Depends(get_db)):
+    """Send this reminder to the elder's device right now, to try it out (nothing is recorded as done)."""
     elder = get_elder_or_404(db, user, elder_id)
     require_family(db, user, elder)
     r = _get(db, elder.id, reminder_id)
     today = elder_local_now(elder, utcnow()).date()
-    call = place_call(db, r, elder, today, at=None, attempt=0)  # attempt 0 = test call
+    prompt = create_prompt(db, r, elder, today, at=None, attempt=0)  # attempt 0 = test
     db.commit()
-    db.refresh(call)
-    return call
+    db.refresh(prompt)
+    return prompt
+
+
+# ---------- Used by the elder's screen ----------
+def _prompt_out(p: VoiceCall) -> VoicePromptOut:
+    r = p.reminder
+    return VoicePromptOut(id=p.id, label=r.label if r else "Reminder", kind=r.kind if r else "custom",
+                          language=p.language, message=p.message, status=p.status, attempt=p.attempt,
+                          scheduled_time=p.scheduled_time, done_word=DONE_WORD.get(p.language, "Done"))
+
+
+def _elder_prompt(db: Session, user: User, elder_id: int, prompt_id: int):
+    elder = get_elder_or_404(db, user, elder_id)
+    if elder.user_id != user.id:
+        raise HTTPException(status_code=403, detail="Only the elder's own app can answer a reminder")
+    p = db.get(VoiceCall, prompt_id)
+    if p is None or p.elder_id != elder.id:
+        raise HTTPException(status_code=404, detail="Reminder not found")
+    return elder, p
+
+
+@router.get("/due", response_model=list[VoicePromptOut])
+def due(elder_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Reminders the elder's screen should speak now (the screen asks every 30 seconds)."""
+    elder = get_elder_or_404(db, user, elder_id)
+    return [_prompt_out(p) for p in due_prompts(db, elder)]
+
+
+@router.post("/prompts/{prompt_id}/spoken", response_model=VoicePromptOut)
+def spoken(elder_id: int, prompt_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    _, p = _elder_prompt(db, user, elder_id, prompt_id)
+    mark_spoken(p)
+    db.commit()
+    return _prompt_out(p)
+
+
+@router.post("/prompts/{prompt_id}/done", response_model=VoicePromptOut)
+def done(elder_id: int, prompt_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    elder, p = _elder_prompt(db, user, elder_id, prompt_id)
+    if p.status not in WAITING and p.status != "repeated":
+        raise HTTPException(status_code=409, detail="This reminder is already finished")
+    mark_done(db, p, elder)
+    db.commit()
+    return _prompt_out(p)
 
 
 @router.get("/calls", response_model=list[VoiceCallOut])
-def call_history(elder_id: int, days: int = Query(7, ge=1, le=90),
+def history(elder_id: int, days: int = Query(7, ge=1, le=90),
                  user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     elder = get_elder_or_404(db, user, elder_id)
     since = elder_local_now(elder, utcnow()).date() - timedelta(days=days - 1)

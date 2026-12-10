@@ -1,6 +1,6 @@
 """Today's medicine schedule, reminders, and marking missed doses."""
 import logging
-from datetime import datetime, timedelta
+from datetime import date, datetime, time, timedelta
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -119,3 +119,25 @@ def check_stock(db: Session, elder: Elder, med: Medicine, refilled: bool = False
         when = "today" if days == 0 else ("in about 1 day" if days == 1 else f"in about {days} days")
         _stock_alert(db, elder, med, "low_stock", f"💊 {what} will run out {when}. Please buy more soon.")
         med.low_stock_notified = True
+
+
+def mark_dose_taken(db: Session, elder: Elder, med: Medicine, slot: time, today: date) -> MedicineLog | None:
+    """Mark one of today's doses as taken (also after it was marked missed) and count down the stock.
+
+    Returns None if it was already taken. Used by the "Taken" button and by spoken reminders.
+    """
+    log = db.scalars(select(MedicineLog).where(
+        MedicineLog.medicine_id == med.id, MedicineLog.local_date == today, MedicineLog.scheduled_time == slot
+    )).first()
+    if log is not None and log.status == MedicineLogStatus.taken:
+        return None
+    if log is None:
+        log = MedicineLog(medicine_id=med.id, elder_id=elder.id, local_date=today, scheduled_time=slot,
+                          status=MedicineLogStatus.taken)
+        db.add(log)
+    log.status = MedicineLogStatus.taken
+    log.taken_at = utcnow()
+    if med.stock is not None:
+        med.stock = max(0.0, med.stock - med.tablets_per_dose)
+        check_stock(db, elder, med)
+    return log

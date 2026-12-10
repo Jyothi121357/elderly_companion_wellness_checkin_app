@@ -31,13 +31,19 @@ class Settings(BaseSettings):
     wellbeing_check_time: str = "21:00"  # elder's local time when the daily wellbeing rules run
     wellbeing_cooldown_days: int = 3  # the same rule won't alert again within this many days
     low_stock_days: int = 5  # warn the family when a medicine will run out within this many days
-    voice_retry_minutes: int = 10  # call again this long after an unanswered reminder call (once)
+    voice_retry_minutes: int = 10  # repeat a spoken reminder this long after it was ignored (once)
+    push_contact: str = "mailto:support@elder-companion.app"  # shown to phone push services (Web Push)
     default_timezone: str = "Asia/Kolkata"
 
     # Notifications: "console" logs every message; "live" uses real providers
     notify_mode: str = "console"
 
     # Email alerts via AWS SES (used when NOTIFY_MODE=live). Keys come from .env - never commit them.
+    # Email: "gmail" sends from a Gmail account (App Password), "ses" uses AWS SES,
+    # "auto" uses Gmail when GMAIL_ADDRESS and GMAIL_APP_PASSWORD are set, otherwise SES.
+    email_provider: str = "auto"
+    gmail_address: str = ""
+    gmail_app_password: str = ""  # a 16-letter App Password from your Google account, not your normal password
     aws_region: str = "ap-south-1"
     ses_from_email: str = ""  # a sender address you verified in SES
     aws_access_key_id: str = ""

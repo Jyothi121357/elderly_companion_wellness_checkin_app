@@ -5,9 +5,9 @@ then an automated voice call) until one succeeds. Every attempt is recorded as
 an AlertEvent so the family can see exactly who was told what, and when.
 
 NOTIFY_MODE=console  -> every channel just logs the message (for development)
-NOTIFY_MODE=live     -> email is sent through AWS SES. WhatsApp/SMS/voice are
-                        stubs until provider accounts are set up; they report
-                        "not configured" and fail.
+NOTIFY_MODE=live     -> email is sent from Gmail (App Password) or AWS SES, and
+                        SMS through Fast2SMS. WhatsApp is a stub until a provider
+                        account is set up; it reports "not configured" and fails.
 """
 import logging
 from dataclasses import dataclass
@@ -88,6 +88,47 @@ class SesEmailProvider:
         return SendResult(True, f"SES message {resp['MessageId']}")
 
 
+class GmailEmailProvider:
+    """Sends emails from a Gmail account using a Google App Password (works for any recipient).
+
+    Gmail allows roughly 500 emails a day from a normal account - plenty for testing and a pilot.
+    """
+
+    channel = "email"
+    HOST, PORT = "smtp.gmail.com", 587
+
+    def send(self, to: str, message: str, footer: str = EMAIL_FOOTER) -> SendResult:
+        import smtplib
+        from email.message import EmailMessage
+        from email.utils import formataddr
+        s = get_settings()
+        address, password = s.gmail_address.strip(), s.gmail_app_password.replace(" ", "")
+        if not address or not password:
+            return SendResult(False, "GMAIL_ADDRESS or GMAIL_APP_PASSWORD is not set")
+        mail = EmailMessage()
+        mail["From"] = formataddr(("Elder Companion", address))
+        mail["To"] = to
+        mail["Subject"] = "Elder Companion: " + message.split(". ")[0][:90]
+        mail.set_content(message + footer)
+        try:
+            with smtplib.SMTP(self.HOST, self.PORT, timeout=20) as smtp:
+                smtp.starttls()
+                smtp.login(address, password)
+                smtp.send_message(mail)
+        except smtplib.SMTPAuthenticationError:
+            return SendResult(False, "Gmail refused the login: check GMAIL_ADDRESS and the App Password")
+        return SendResult(True, f"sent from Gmail ({address})")
+
+
+def email_provider():
+    """The email sender chosen by EMAIL_PROVIDER (see config.py)."""
+    s = get_settings()
+    choice = s.email_provider.lower()
+    if choice == "gmail" or (choice == "auto" and s.gmail_address and s.gmail_app_password):
+        return GmailEmailProvider()
+    return SesEmailProvider()
+
+
 class Fast2SmsProvider:
     """Sends SMS to Indian mobile numbers through Fast2SMS."""
 
@@ -117,7 +158,7 @@ def get_provider(channel: str) -> Provider:
     if get_settings().notify_mode == "console":
         return ConsoleProvider(channel)
     if channel == "email":
-        return SesEmailProvider()
+        return email_provider()
     if channel == "sms":
         return Fast2SmsProvider()
     # TODO: plug in more real providers here (WhatsApp Business API, push notifications)
@@ -132,7 +173,7 @@ def send_login_code_email(to: str, code: str) -> SendResult:
         logger.warning("[EMAIL -> %s] %s", to, message)
         return SendResult(True, "printed in the terminal (NOTIFY_MODE=console)")
     try:
-        return SesEmailProvider().send(to, message, footer="\n\n- Elder Companion")
+        return email_provider().send(to, message, footer="\n\n- Elder Companion")
     except Exception as exc:
         logger.exception("Couldn't send login code to %s", to)
         return SendResult(False, f"{type(exc).__name__}: {exc}")

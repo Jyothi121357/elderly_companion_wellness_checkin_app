@@ -1,4 +1,4 @@
-"""Email alerts through AWS SES, tested against a fake AWS (moto) - no real emails are sent."""
+"""Email alerts through AWS SES (fake AWS, moto) and Gmail (fake mail server) - no real emails are sent."""
 
 import boto3
 import pytest
@@ -18,6 +18,7 @@ def live_ses(monkeypatch):
     settings = get_settings()
     monkeypatch.setattr(settings, "notify_mode", "live")
     monkeypatch.setattr(settings, "ses_from_email", "alerts@example.com")
+    monkeypatch.setattr(settings, "email_provider", "ses")  # even if Gmail is set up in .env
     with mock_aws():
         n._ses_client.cache_clear()
         boto3.client("ses", region_name="ap-south-1").verify_email_identity(EmailAddress="alerts@example.com")
@@ -101,3 +102,70 @@ def test_ses_uses_keys_from_env_file(monkeypatch):
         assert creds.access_key == "AKIAFROMDOTENV" and creds.secret_key == "secret-from-dotenv"
     finally:
         n._ses_client.cache_clear()
+
+
+# ---------- Gmail (App Password) ----------
+class FakeSMTP:
+    sent, logins = [], []
+    fail_login = False
+
+    def __init__(self, host, port, timeout=None):
+        assert (host, port) == ("smtp.gmail.com", 587)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def starttls(self):
+        pass
+
+    def login(self, user, password):
+        import smtplib
+        if FakeSMTP.fail_login:
+            raise smtplib.SMTPAuthenticationError(535, b"bad credentials")
+        FakeSMTP.logins.append((user, password))
+
+    def send_message(self, mail):
+        FakeSMTP.sent.append(mail)
+
+
+@pytest.fixture()
+def live_gmail(monkeypatch):
+    import smtplib
+    settings = get_settings()
+    monkeypatch.setattr(settings, "notify_mode", "live")
+    monkeypatch.setattr(settings, "email_provider", "auto")
+    monkeypatch.setattr(settings, "gmail_address", "eldercompanion.test@gmail.com")
+    monkeypatch.setattr(settings, "gmail_app_password", "abcd efgh ijkl mnop")
+    monkeypatch.setattr(smtplib, "SMTP", FakeSMTP)
+    FakeSMTP.sent, FakeSMTP.logins, FakeSMTP.fail_login = [], [], False
+    return FakeSMTP
+
+
+def test_login_code_goes_to_any_email_through_gmail(client, live_gmail, monkeypatch):
+    monkeypatch.setattr(get_settings(), "otp_dev_mode", False)
+    res = client.post("/auth/request-otp", json={"email": "friend@example.com"})
+    assert res.status_code == 200 and res.json()["delivered"] is True
+    mail = live_gmail.sent[0]
+    assert mail["To"] == "friend@example.com" and "Elder Companion" in mail["From"]
+    assert "login code is" in mail.get_content()
+    assert live_gmail.logins == [("eldercompanion.test@gmail.com", "abcdefghijklmnop")]  # spaces removed
+
+
+def test_wrong_gmail_password_is_reported(client, live_gmail, monkeypatch):
+    monkeypatch.setattr(get_settings(), "otp_dev_mode", False)
+    live_gmail.fail_login = True
+    res = client.post("/auth/request-otp", json={"email": "friend@example.com"})
+    assert res.status_code == 503
+
+
+def test_auto_uses_ses_without_gmail_settings(monkeypatch):
+    settings = get_settings()
+    monkeypatch.setattr(settings, "email_provider", "auto")
+    monkeypatch.setattr(settings, "gmail_address", "")
+    assert isinstance(n.email_provider(), n.SesEmailProvider)
+    monkeypatch.setattr(settings, "gmail_address", "x@gmail.com")
+    monkeypatch.setattr(settings, "gmail_app_password", "p")
+    assert isinstance(n.email_provider(), n.GmailEmailProvider)

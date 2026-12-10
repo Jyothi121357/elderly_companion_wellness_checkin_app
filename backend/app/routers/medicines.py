@@ -5,11 +5,11 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.config import get_settings
-from app.models import Medicine, MedicineLog, MedicineLogStatus, User, utcnow
+from app.models import Medicine, User, utcnow
 from app.schemas import DoseOut, DoseTake, MedicineIn, MedicineOut, MedicineUpdate, StockAdd, times_to_str
 from app.security import get_current_user, get_elder_or_404, require_family
 from app.services.escalation import elder_local_now
-from app.services.medicines import check_stock, todays_doses
+from app.services.medicines import check_stock, mark_dose_taken, todays_doses
 
 router = APIRouter(prefix="/elders/{elder_id}/medicines", tags=["medicines"])
 
@@ -112,20 +112,9 @@ def take_dose(elder_id: int, medicine_id: int, body: DoseTake,
         raise HTTPException(status_code=400, detail="This medicine isn't scheduled at that time")
 
     today = elder_local_now(elder, utcnow()).date()
-    log = db.scalars(select(MedicineLog).where(
-        MedicineLog.medicine_id == med.id, MedicineLog.local_date == today, MedicineLog.scheduled_time == slot
-    )).first()
-    if log is not None and log.status == MedicineLogStatus.taken:
-        raise HTTPException(status_code=409, detail="This dose is already marked as taken")
+    log = mark_dose_taken(db, elder, med, slot, today)
     if log is None:
-        log = MedicineLog(medicine_id=med.id, elder_id=elder.id, local_date=today, scheduled_time=slot,
-                          status=MedicineLogStatus.taken)
-        db.add(log)
-    log.status = MedicineLogStatus.taken  # a dose marked "missed" can still be taken late
-    log.taken_at = utcnow()
-    if med.stock is not None:
-        med.stock = max(0.0, med.stock - med.tablets_per_dose)
-        check_stock(db, elder, med)
+        raise HTTPException(status_code=409, detail="This dose is already marked as taken")
     db.commit()
     return DoseOut(medicine_id=med.id, name=med.name, dose=med.dose, instructions=med.instructions,
                    scheduled_time=slot, status="taken", taken_at=log.taken_at)

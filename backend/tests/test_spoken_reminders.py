@@ -1,0 +1,209 @@
+"""Spoken reminders: said aloud on the elder's device, Done button, repeat, family alert, phone notifications."""
+from datetime import datetime, time
+
+import pytest
+from sqlalchemy import select
+
+from app.models import (Alert, CheckIn, Elder, EmergencyContact, Medicine, MedicineLog, PushSubscription,
+                        VoiceCall, VoiceReminder)
+from app.services import push
+from app.services.voice import run_voice_cycle
+from tests.conftest import login
+
+
+# ---------- Setting up reminders (family) ----------
+def test_reminder_api_and_test_on_elder_device(client, family, elder):
+    url = f"/elders/{elder['id']}/voice/reminders"
+    e = login(client, "9876500002")
+    assert client.post(url, headers=e["headers"], json={"label": "X", "times": ["08:00"]}).status_code == 403
+    assert client.post(url, headers=family["headers"],
+                       json={"label": "X", "kind": "custom", "times": ["08:00"]}).status_code == 422  # no message
+    assert client.post(url, headers=family["headers"],
+                       json={"label": "X", "times": ["08:00"], "language": "fr"}).status_code == 422
+
+    res = client.post(url, headers=family["headers"], json={
+        "label": "Morning check-in", "kind": "checkin", "language": "kn", "times": ["21:00", "08:00"], "days": [0, 2, 4]})
+    assert res.status_code == 201, res.text
+    r = res.json()
+    assert r["times"] == ["08:00", "21:00"] and r["days"] == [0, 2, 4]
+    assert "Amma" in r["preview"] and "ಆಯಿತು" in r["preview"]  # Kannada message names the Done button
+
+    # Family sends a test: it waits for the elder's screen
+    test = client.post(f"{url}/{r['id']}/test", headers=family["headers"]).json()
+    assert test["status"] == "pending" and test["attempt"] == 0
+    due = client.get(f"/elders/{elder['id']}/voice/due", headers=e["headers"]).json()
+    assert len(due) == 1 and due[0]["done_word"] == "ಆಯಿತು" and due[0]["label"] == "Morning check-in"
+
+    pid = due[0]["id"]
+    prompt_url = f"/elders/{elder['id']}/voice/prompts/{pid}"
+    assert client.post(f"{prompt_url}/done", headers=family["headers"]).status_code == 403  # only the elder
+    assert client.post(f"{prompt_url}/spoken", headers=e["headers"]).json()["status"] == "spoken"
+    assert client.post(f"{prompt_url}/done", headers=e["headers"]).status_code == 200
+    assert client.post(f"{prompt_url}/done", headers=e["headers"]).status_code == 409
+    assert client.get(f"/elders/{elder['id']}/voice/due", headers=e["headers"]).json() == []
+
+    # A test reminder doesn't count as a check-in
+    status = client.get(f"/elders/{elder['id']}/status", headers=family["headers"]).json()
+    assert status["checked_in_today"] is False
+    history = client.get(f"/elders/{elder['id']}/voice/calls", headers=family["headers"]).json()
+    assert [h["status"] for h in history] == ["done"]
+    assert client.delete(f"{url}/{r['id']}", headers=family["headers"]).status_code == 204
+
+
+def test_medicine_message_names_the_medicines(client, family, elder):
+    client.post(f"/elders/{elder['id']}/medicines", headers=family["headers"],
+                json={"name": "Metformin", "times": ["08:00"]})
+    r = client.post(f"/elders/{elder['id']}/voice/reminders", headers=family["headers"],
+                    json={"label": "Tablets", "kind": "medicine", "language": "en", "times": ["08:00"]}).json()
+    assert "Metformin" in r["preview"] and "Done" in r["preview"]
+
+
+# ---------- Scheduler ----------
+def make_elder_with_reminder(db, **reminder):
+    elder = Elder(name="Amma", phone="+919876500002", timezone="Asia/Kolkata",
+                  checkin_deadline=time(10, 0), created_at=datetime(2026, 11, 1))
+    elder.contacts = [EmergencyContact(name="Priya", phone="+919876500001", priority=1)]
+    db.add(elder)
+    db.flush()
+    fields = dict(label="Morning check-in", kind="checkin", language="kn", times="08:00", days="0123456",
+                  created_at=datetime(2026, 11, 1))
+    fields.update(reminder)
+    r = VoiceReminder(elder_id=elder.id, **fields)
+    db.add(r)
+    db.commit()
+    return elder, r
+
+
+def test_reminder_is_queued_at_the_time_once(db):
+    make_elder_with_reminder(db)
+    run_voice_cycle(db, datetime(2026, 12, 1, 2, 29))  # 07:59 IST
+    assert db.scalars(select(VoiceCall)).all() == []
+    run_voice_cycle(db, datetime(2026, 12, 1, 2, 31))  # 08:01 -> queued for the elder's screen
+    run_voice_cycle(db, datetime(2026, 12, 1, 2, 35))  # not again
+    prompts = db.scalars(select(VoiceCall)).all()
+    assert len(prompts) == 1 and prompts[0].status == "pending" and "ನಮಸ್ಕಾರ" in prompts[0].message
+
+
+def test_skips_days_not_chosen_and_late_starts(db):
+    elder, r = make_elder_with_reminder(db)
+    r.days = "0"  # Mondays only; 1 Dec 2026 is a Tuesday
+    db.commit()
+    run_voice_cycle(db, datetime(2026, 12, 1, 2, 31))
+    assert db.scalars(select(VoiceCall)).all() == []
+    r.days = "0123456"
+    db.commit()
+    run_voice_cycle(db, datetime(2026, 12, 1, 6, 0))  # 11:30 - more than 30 min late: skip
+    assert db.scalars(select(VoiceCall)).all() == []
+
+
+def test_ignored_reminder_repeats_then_tells_family(db):
+    make_elder_with_reminder(db)
+    run_voice_cycle(db, datetime(2026, 12, 1, 2, 31))  # 08:01 said
+    first = db.scalars(select(VoiceCall)).one()
+    first.created_at = datetime(2026, 12, 1, 2, 31)
+    first.status = "spoken"  # the screen said it, nobody tapped Done
+    db.commit()
+    run_voice_cycle(db, datetime(2026, 12, 1, 2, 36))  # too soon to repeat (10 min)
+    assert len(db.scalars(select(VoiceCall)).all()) == 1
+    run_voice_cycle(db, datetime(2026, 12, 1, 2, 42))  # repeat
+    second = db.scalars(select(VoiceCall).where(VoiceCall.attempt == 2)).one()
+    assert db.get(VoiceCall, first.id).status == "repeated" and second.status == "pending"
+    second.created_at = datetime(2026, 12, 1, 2, 42)
+    db.commit()
+    run_voice_cycle(db, datetime(2026, 12, 1, 2, 50))  # still within the wait
+    assert db.scalars(select(Alert)).all() == []
+    run_voice_cycle(db, datetime(2026, 12, 1, 2, 53))  # family told, once
+    run_voice_cycle(db, datetime(2026, 12, 1, 2, 58))
+    alerts = db.scalars(select(Alert).where(Alert.rule == "voice_unanswered")).all()
+    assert len(alerts) == 1 and "said twice" in alerts[0].message and alerts[0].escalation_level == 1
+    assert db.get(VoiceCall, second.id).status == "ignored"
+
+
+def test_done_after_first_reminder_stops_the_repeat(db):
+    elder, _ = make_elder_with_reminder(db)
+    run_voice_cycle(db, datetime(2026, 12, 1, 2, 31))
+    first = db.scalars(select(VoiceCall)).one()
+    first.status = "done"
+    db.commit()
+    run_voice_cycle(db, datetime(2026, 12, 1, 3, 0))
+    assert len(db.scalars(select(VoiceCall)).all()) == 1 and db.scalars(select(Alert)).all() == []
+
+
+# ---------- Done button: check-in and medicines ----------
+def test_done_on_checkin_reminder_counts_as_checkin(client, family, elder):
+    e = login(client, "9876500002")
+    r = client.post(f"/elders/{elder['id']}/voice/reminders", headers=family["headers"],
+                    json={"label": "Check-in", "kind": "checkin", "times": ["00:00"]}).json()
+    from tests.conftest import TestingSession
+    from app.services.escalation import elder_local_now
+    from app.models import utcnow
+    with TestingSession() as s:
+        el = s.get(Elder, elder["id"])
+        s.add(VoiceCall(reminder_id=r["id"], elder_id=el.id, local_date=elder_local_now(el, utcnow()).date(),
+                        scheduled_time=time(0, 0), attempt=1, status="spoken", language="en", message="hi"))
+        s.commit()
+    pid = client.get(f"/elders/{elder['id']}/voice/due", headers=e["headers"]).json()[0]["id"]
+    client.post(f"/elders/{elder['id']}/voice/prompts/{pid}/done", headers=e["headers"])
+    status = client.get(f"/elders/{elder['id']}/status", headers=family["headers"]).json()
+    assert status["checked_in_today"] is True and status["last_checkin"]["method"] == "voice"
+
+
+def test_done_on_medicine_reminder_marks_doses_taken(db):
+    elder, r = make_elder_with_reminder(db, kind="medicine", language="en")
+    db.add(Medicine(elder_id=elder.id, name="Metformin", times="08:00", stock=10, tablets_per_dose=1))
+    db.add(Medicine(elder_id=elder.id, name="Night pill", times="21:00"))
+    db.commit()
+    run_voice_cycle(db, datetime(2026, 12, 1, 2, 31))
+    prompt = db.scalars(select(VoiceCall)).one()
+    assert "Metformin" in prompt.message and "Night pill" not in prompt.message
+
+    from app.services.voice import mark_done
+    mark_done(db, prompt, elder)
+    db.commit()
+    logs = db.scalars(select(MedicineLog)).all()
+    assert len(logs) == 1 and logs[0].status.value == "taken" and logs[0].scheduled_time == time(8, 0)
+    assert db.scalars(select(Medicine).where(Medicine.name == "Metformin")).one().stock == 9
+    assert db.scalars(select(CheckIn)).all() == []  # a medicine reminder isn't a check-in
+
+
+# ---------- Phone notifications (Web Push, faked) ----------
+@pytest.fixture()
+def fake_webpush(monkeypatch):
+    sent = []
+
+    def fake(subscription_info, data, vapid_private_key=None, vapid_claims=None, ttl=0):
+        if "gone" in subscription_info["endpoint"]:
+            class Gone:
+                status_code = 410
+            raise push.WebPushException("gone", response=Gone())
+        sent.append({"endpoint": subscription_info["endpoint"], "data": data, "claims": vapid_claims})
+    monkeypatch.setattr(push, "webpush", fake)
+    return sent
+
+
+def test_push_key_and_subscribe(client, family, elder):
+    key = client.get("/push/key").json()["public_key"]
+    assert len(key) == 87 and "=" not in key  # 65-byte public key, base64url
+    assert client.get("/push/key").json()["public_key"] == key  # made once, then kept
+    e = login(client, "9876500002")
+    body = {"endpoint": "https://push.example/abc", "keys": {"p256dh": "p" * 20, "auth": "a" * 10}}
+    assert client.post("/push/subscribe", json=body).status_code == 401
+    assert client.post("/push/subscribe", headers=e["headers"], json=body).status_code == 204
+    assert client.post("/push/subscribe", headers=e["headers"], json=body).status_code == 204  # no duplicate
+
+
+def test_reminder_wakes_the_phone_and_drops_dead_subscriptions(db, fake_webpush):
+    from app.models import User, UserRole
+    user = User(phone="+919876500002", role=UserRole.elder)
+    db.add(user)
+    db.flush()
+    elder, _ = make_elder_with_reminder(db)
+    elder.user_id = user.id
+    db.add_all([PushSubscription(user_id=user.id, endpoint="https://push.example/ok", p256dh="p", auth="a"),
+                PushSubscription(user_id=user.id, endpoint="https://push.example/gone", p256dh="p", auth="a")])
+    db.commit()
+    run_voice_cycle(db, datetime(2026, 12, 1, 2, 31))
+    assert len(fake_webpush) == 1 and "Morning check-in" in fake_webpush[0]["data"]
+    assert fake_webpush[0]["claims"]["sub"].startswith("mailto:")
+    assert [s.endpoint for s in db.scalars(select(PushSubscription))] == ["https://push.example/ok"]
+    assert "1 device" in db.scalars(select(VoiceCall)).one().detail

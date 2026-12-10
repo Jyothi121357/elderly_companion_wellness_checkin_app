@@ -5,6 +5,10 @@ os.environ["DATABASE_URL"] = "sqlite:///:memory:"
 os.environ["SCHEDULER_ENABLED"] = "false"
 os.environ["OTP_DEV_MODE"] = "true"
 os.environ["NOTIFY_MODE"] = "console"
+# Never use real Gmail / SMS accounts from .env while testing
+os.environ["GMAIL_ADDRESS"] = ""
+os.environ["GMAIL_APP_PASSWORD"] = ""
+os.environ["FAST2SMS_API_KEY"] = ""
 os.environ["WEBHOOK_SECRET"] = "test-secret"
 
 import pytest

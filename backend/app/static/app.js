@@ -5,7 +5,7 @@
 const $app = document.getElementById("app");
 const MOODS = { good: ["😊", "Good"], okay: ["😐", "Okay"], low: ["😟", "Not great"] };
 const ALERT_TITLES = { missed_checkin: "Missed check-in", sos: "SOS pressed", fall: "Possible fall", wellbeing: "Wellbeing" };
-const RULE_TITLES = { low_mood: "Low mood for 3 days", missed_medicine: "Missed medicines", poor_sleep: "Poor sleep this week", repeated_pain: "Pain 3 days in a row", low_stock: "Medicine running low", out_of_stock: "Medicine finished", voice_unanswered: "Reminder call not answered" };
+const RULE_TITLES = { low_mood: "Low mood for 3 days", missed_medicine: "Missed medicines", poor_sleep: "Poor sleep this week", repeated_pain: "Pain 3 days in a row", low_stock: "Medicine running low", out_of_stock: "Medicine finished", voice_unanswered: "Spoken reminder not answered" };
 const DOSE_LABELS = { taken: "Taken", missed: "Missed", due: "Due now", upcoming: "Later today" }; const CHANNEL_NAMES = { whatsapp: "WhatsApp", sms: "SMS", voice: "Voice call", push: "App reminder", email: "Email" };
 
 // ---------- Small helpers ----------
@@ -300,6 +300,7 @@ async function renderElder() {
         <h1>${greeting()}, ${esc(elder.name)}</h1>
         <p id="elderSub"></p>
       </div>
+      <div id="voiceSwitch"></div>
       <button class="okay" id="okay"></button>
       <div class="mood hidden" id="mood">
         <h2>How are you feeling?</h2>
@@ -396,6 +397,14 @@ async function renderElder() {
   renderElderMeds(elderId);
   document.getElementById("logout").addEventListener("click", logout);
   watchForFalls(elderId);
+  voice.refresh = async () => {  // after Done on a spoken reminder
+    renderElderMeds(elderId);
+    try {
+      const st = await api(`/elders/${elderId}/status`);
+      if (st.checked_in_today && st.last_checkin) showDone(st.last_checkin);
+    } catch { /* not essential */ }
+  };
+  startSpokenReminders(elderId);
 }
 
 // Fall: "Are you okay?" with a 30-second countdown, then alert the family
@@ -441,6 +450,163 @@ function watchForFalls(elderId) {
   window.addEventListener("hashchange", () => window.removeEventListener("devicemotion", onMotion), { once: true });
 }
 
+// ---------- Spoken reminders on the elder's screen ----------
+// At reminder times the server queues a message; this screen asks every 30 seconds, says it aloud
+// in the elder's language, and shows a big Done button. Browsers only allow speaking after one tap
+// on the page, so the elder (or family, when setting up the phone) taps "Turn on spoken reminders" once.
+const THANKS = { en: "Thank you", hi: "धन्यवाद", kn: "ಧನ್ಯವಾದಗಳು", ta: "நன்றி", te: "ధన్యవాదాలు" };
+const voice = { on: false, wakeLock: null, shownId: null, overlay: null, audio: null };
+
+function voiceFor(lang) {
+  const voices = window.speechSynthesis ? speechSynthesis.getVoices() : [];
+  return voices.find(v => v.lang.toLowerCase() === `${lang}-in`) || voices.find(v => v.lang.toLowerCase().startsWith(lang));
+}
+
+// Says the text, `times` times with a short pause between. Resolves when finished (or if speech isn't available).
+function say(text, lang, times = 1) {
+  return new Promise(resolve => {
+    if (!window.speechSynthesis) return resolve(false);
+    speechSynthesis.cancel();
+    let left = times;
+    // Some phones never report the end of speech; don't wait forever
+    setTimeout(() => resolve(false), (text.length * 150 + 3000) * times);
+    const once = () => {
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = `${lang}-IN`;
+      const v = voiceFor(lang);
+      if (v) u.voice = v;
+      u.rate = 0.9;  // a little slower, easier to follow
+      u.onend = u.onerror = () => { left -= 1; left > 0 ? setTimeout(once, 1500) : resolve(true); };
+      speechSynthesis.speak(u);
+    };
+    once();
+  });
+}
+
+// A short two-note chime before speaking, so the elder looks at the screen
+function chime() {
+  try {
+    voice.audio = voice.audio || new (window.AudioContext || window.webkitAudioContext)();
+    const ctx = voice.audio;
+    [660, 880].forEach((f, i) => {
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.frequency.value = f;
+      o.connect(g); g.connect(ctx.destination);
+      const t = ctx.currentTime + i * 0.35;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.4, t + 0.05);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.3);
+      o.start(t); o.stop(t + 0.32);
+    });
+  } catch { /* no sound available */ }
+  return new Promise(r => setTimeout(r, 800));
+}
+
+async function keepScreenOn() {
+  try { if ("wakeLock" in navigator && !voice.wakeLock) voice.wakeLock = await navigator.wakeLock.request("screen"); }
+  catch { /* not allowed on this device */ }
+  if (voice.wakeLock) voice.wakeLock.addEventListener("release", () => { voice.wakeLock = null; }, { once: true });
+}
+document.addEventListener("visibilitychange", () => { if (voice.on && document.visibilityState === "visible") keepScreenOn(); });
+
+function b64ToBytes(s) {
+  const pad = "=".repeat((4 - s.length % 4) % 4);
+  const raw = atob((s + pad).replace(/-/g, "+").replace(/_/g, "/"));
+  return Uint8Array.from(raw, c => c.charCodeAt(0));
+}
+
+// Phone notifications: wake the phone when a reminder is due, even with the app closed (needs https)
+async function turnOnNotifications() {
+  if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) return "unsupported";
+  if (await Notification.requestPermission() !== "granted") return "denied";
+  try {
+    const reg = await navigator.serviceWorker.register("sw.js");
+    await navigator.serviceWorker.ready;
+    const { public_key } = await api("/push/key");
+    const sub = await reg.pushManager.getSubscription() ||
+      await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(public_key) });
+    await api("/push/subscribe", { method: "POST", body: sub.toJSON() });
+    return "on";
+  } catch (err) { console.warn("Notifications not set up:", err); return "failed"; }
+}
+
+function renderVoiceSwitch() {
+  const box = document.getElementById("voiceSwitch");
+  if (!box) return;
+  if (voice.on) {
+    box.innerHTML = `<p class="voice-on">🔊 Spoken reminders are on${voice.wakeLock ? " · screen stays awake" : ""}</p>`;
+    return;
+  }
+  box.innerHTML = `<button class="btn voice-start" id="voiceStart">🔊 Turn on spoken reminders</button>`;
+  document.getElementById("voiceStart").addEventListener("click", async () => {
+    voice.on = true;
+    say(" ", "en");  // the first tap unlocks speaking on this page
+    chime();
+    await keepScreenOn();
+    renderVoiceSwitch();
+    const n = await turnOnNotifications();
+    if (n === "denied") toast("Notifications are blocked. Reminders will still be spoken while this screen is open.", true);
+    pollSpoken(store.get("elderId"));
+  });
+}
+
+async function pollSpoken(elderId) {
+  let due;
+  try { due = await api(`/elders/${elderId}/voice/due`); } catch { return; }
+  // The one on screen was repeated, finished or answered elsewhere: close it
+  if (voice.overlay && !due.some(p => p.id === voice.shownId)) closeSpoken();
+  if (!voice.overlay && due.length) showSpoken(elderId, due[0]);
+}
+
+function closeSpoken() {
+  if (window.speechSynthesis) speechSynthesis.cancel();
+  voice.overlay?.remove();
+  voice.overlay = null;
+  voice.shownId = null;
+}
+
+async function showSpoken(elderId, p) {
+  voice.shownId = p.id;
+  const ov = document.createElement("div");
+  ov.className = "overlay spoken";
+  ov.setAttribute("role", "alertdialog");
+  ov.setAttribute("aria-labelledby", "spokenTitle");
+  ov.lang = p.language;
+  ov.innerHTML = `
+    <p class="spoken-label">${p.attempt === 2 ? "🔁 " : "🔔 "}${esc(p.label)}${p.attempt === 0 ? " (test)" : ""}</p>
+    <h1 id="spokenTitle" class="spoken-msg">${esc(p.message)}</h1>
+    <button class="spoken-done" id="spokenDone">✓ ${esc(p.done_word)}${p.language === "en" ? "" : `<small>Done</small>`}</button>
+    <button class="btn ghost" id="spokenAgain">🔊 Say it again</button>`;
+  document.body.appendChild(ov);
+  voice.overlay = ov;
+  ov.querySelector("#spokenDone").focus();
+
+  const speak = async (times) => { await chime(); return say(p.message, p.language, times); };
+  ov.querySelector("#spokenAgain").addEventListener("click", () => { voice.on = true; speak(1); });
+  ov.querySelector("#spokenDone").addEventListener("click", async e => {
+    e.currentTarget.disabled = true;
+    try {
+      await api(`/elders/${elderId}/voice/prompts/${p.id}/done`, { method: "POST" });
+      closeSpoken();
+      if (voice.on) say(THANKS[p.language] || THANKS.en, p.language);
+      if (p.kind !== "custom" && p.attempt !== 0) voice.refresh?.();  // show the check-in / dose as done
+      toast("Done ✓");
+    } catch (err) { toast(err.message, true); e.currentTarget.disabled = false; }
+  });
+
+  if (p.status === "pending") api(`/elders/${elderId}/voice/prompts/${p.id}/spoken`, { method: "POST" }).catch(() => {});
+  if (voice.on) speak(2);
+}
+
+function startSpokenReminders(elderId) {
+  renderVoiceSwitch();
+  pollSpoken(elderId);
+  clearInterval(voice.timer);
+  voice.timer = setInterval(() => pollSpoken(elderId), 30000);
+  timers.push(voice.timer);
+  if (window.speechSynthesis) speechSynthesis.getVoices();  // start loading voices early
+}
+
 // ---------- Family pages: shared top bar ----------
 // Loads the family's elders and picks the selected one. Returns null if there are none yet.
 async function loadElders() {
@@ -465,7 +631,7 @@ function famHeader(elders, selected, active) {
     <header class="fam-head">
       <div class="brand"><span class="brand-dot"></span>Elder Companion</div>
       <nav class="top-nav" aria-label="Main">
-        ${tab("family", "Dashboard")}${tab("medicines", "💊 Medicines")}${tab("voice", "📞 Voice reminders")}${tab("people", "👥 People")}
+        ${tab("family", "Dashboard")}${tab("medicines", "💊 Medicines")}${tab("voice", "🔊 Voice reminders")}${tab("people", "👥 People")}
       </nav>
       <div class="head-right">
         <a href="#/notifications" class="bell" ${active === "notifications" ? 'aria-current="page"' : ""} aria-label="Notifications">
@@ -573,7 +739,7 @@ function renderStatus(elder, s) {
     detail = "Call them now. Mark the alert as handled below once you've reached them.";
   } else if (s.checked_in_today && s.last_checkin) {
     const c = s.last_checkin;
-    const how = { app: "", voice: " by voice", ivr: " by phone call", missed_call: " with a missed call", caregiver: " (a family member confirmed)" }[c.method];
+    const how = { app: "", voice: " from a spoken reminder", ivr: " by phone call", missed_call: " with a missed call", caregiver: " (a family member confirmed)" }[c.method];
     title = `${name} checked in at ${timeOf(c.created_at)}${how}.`;
     const bits = [];
     if (c.mood) bits.push(`Feeling ${MOODS[c.mood][1].toLowerCase()} ${MOODS[c.mood][0]}`);
@@ -950,10 +1116,14 @@ async function renderCaregivers(elder) {
 
 // ---------- Voice reminders page ----------
 const VOICE_LANGS = { en: "English", hi: "Hindi", kn: "Kannada", ta: "Tamil", te: "Telugu" };
-const VOICE_KINDS = { checkin: "Daily check-in (press 1)", medicine: "Medicine reminder", custom: "My own message" };
+const VOICE_KINDS = { checkin: "Daily check-in", medicine: "Medicine reminder", custom: "My own message" };
 const DAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-const CALL_STATUS = { logged: "Test mode (shown in the terminal)", calling: "Ringing", answered: "Answered",
-  pressed_1: "Answered and pressed 1", no_answer: "No answer", failed: "Couldn't call", not_configured: "Calling service not set up yet" };
+const CALL_STATUS = { pending: "Waiting for their screen", spoken: "Said aloud, waiting for Done", done: "✓ Done tapped",
+  repeated: "No reply, said again", ignored: "No reply, family told",
+  // older phone-call entries
+  logged: "Test (shown in the terminal)", calling: "Ringing", answered: "Answered", pressed_1: "Answered and pressed 1",
+  no_answer: "No answer", failed: "Couldn't call", not_configured: "Calling service not set up" };
+const CALL_GOOD = ["done", "answered", "pressed_1", "logged"], CALL_BAD = ["ignored", "repeated", "no_answer", "failed"];
 
 function daysText(days) {
   if (days.length === 7) return "Every day";
@@ -965,10 +1135,12 @@ async function renderVoicePage() {
   const elder = await famPage("voice", e => `
     <div class="page">
       <h1>Voice reminders</h1>
-      <p class="muted">For anyone who finds reading hard: at the times you choose, ${esc(e.name)}'s phone rings and a voice speaks the message in their language.
-        If they don't answer, it rings once more, then the first caregiver is told.</p>
+      <p class="muted">For anyone who finds reading hard: at the times you choose, ${esc(e.name)}'s phone or tablet says the message aloud in their language
+        and shows a big green Done button. If they don't tap it, it's said again after 10 minutes, then the first caregiver is told.</p>
+      <div class="tip">📱 <b>On ${esc(e.name)}'s phone:</b> log in as ${esc(e.name)}, tap <b>“Turn on spoken reminders”</b> once and allow notifications.
+        Reminders are spoken while that screen is open; when the phone is locked, a notification wakes it and opens the app when tapped.</div>
       <div class="panel" id="voiceList"></div>
-      <section><h2>Recent calls</h2><div class="panel" id="voiceCalls"></div></section>
+      <section><h2>Recent reminders</h2><div class="panel" id="voiceCalls"></div></section>
     </div>`);
   if (elder) { renderVoiceReminders(elder); renderVoiceCalls(elder); }
 }
@@ -988,7 +1160,8 @@ async function renderVoiceReminders(elder) {
           <button class="link" data-delvoice="${r.id}" aria-label="Remove ${esc(r.label)}">Remove</button>
         </div>
         <div class="voice-actions">
-          <button class="btn ghost small" data-testcall="${r.id}">📞 Ring now (test)</button>
+          <button class="btn ghost small" data-play="${r.id}">▶ Play here</button>
+          <button class="btn ghost small" data-testcall="${r.id}">📱 Send to ${esc(elder.name)}'s phone now</button>
           <button class="btn ghost small" data-toggle="${r.id}" data-on="${r.is_active}">${r.is_active ? "Pause" : "Turn on"}</button>
         </div>
       </div>`).join("") : `<p class="empty">No voice reminders yet. Add one below.</p>`}
@@ -996,7 +1169,7 @@ async function renderVoiceReminders(elder) {
       <form id="addVoice">
         <div class="row">
           <div class="field"><label for="vLabel">Name</label><input id="vLabel" placeholder="Morning check-in" required></div>
-          <div class="field"><label for="vKind">What should the call say?</label>
+          <div class="field"><label for="vKind">What should it say?</label>
             <select id="vKind">${Object.entries(VOICE_KINDS).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select></div>
         </div>
         <div class="row">
@@ -1039,11 +1212,17 @@ async function renderVoiceReminders(elder) {
       reload();
     } catch (err) { toast(err.message, true); }
   }));
+  box.querySelectorAll("[data-play]").forEach(b => b.addEventListener("click", () => {
+    const r = reminders.find(x => x.id === Number(b.dataset.play));
+    if (!window.speechSynthesis) return toast("This browser can't speak. Try Chrome.", true);
+    if (r.language !== "en" && !voiceFor(r.language)) toast(`This computer may not have a ${VOICE_LANGS[r.language]} voice; phones usually do.`);
+    say(r.preview, r.language);
+  }));
   box.querySelectorAll("[data-testcall]").forEach(b => b.addEventListener("click", async () => {
     b.disabled = true;
     try {
-      const call = await api(`/elders/${elder.id}/voice/reminders/${b.dataset.testcall}/test`, { method: "POST" });
-      toast(call.status === "logged" ? "Test call shown in the server terminal." : `Call: ${CALL_STATUS[call.status] || call.status}`);
+      await api(`/elders/${elder.id}/voice/reminders/${b.dataset.testcall}/test`, { method: "POST" });
+      toast(`Sent. ${elder.name}'s screen will say it within 30 seconds.`);
       renderVoiceCalls(elder);
     } catch (err) { toast(err.message, true); }
     b.disabled = false;
@@ -1055,12 +1234,12 @@ async function renderVoiceCalls(elder) {
   let calls;
   try { calls = await api(`/elders/${elder.id}/voice/calls?days=7`); } catch { return; }
   box.innerHTML = calls.length ? `<ul class="dose-list">${calls.slice(0, 20).map(c => `
-    <li class="dose ${["no_answer", "failed"].includes(c.status) ? "missed" : (["answered", "pressed_1", "logged"].includes(c.status) ? "taken" : "")}">
+    <li class="dose ${CALL_BAD.includes(c.status) ? "missed" : (CALL_GOOD.includes(c.status) ? "taken" : "")}">
       <span class="dose-time">${dayOf(c.created_at)}<br><small class="muted">${timeOf(c.created_at)}</small></span>
-      <span class="dose-what">${c.attempt === 0 ? "Test call" : c.attempt === 2 ? "Second try" : "Reminder call"}
+      <span class="dose-what">${c.attempt === 0 ? "Test" : c.attempt === 2 ? "Said again" : "Reminder"}${c.scheduled_time ? ` (${fmtDeadline(c.scheduled_time.slice(0, 5))})` : ""}
         <small>${VOICE_LANGS[c.language] || c.language}: "${esc(c.message.slice(0, 90))}${c.message.length > 90 ? "..." : ""}"</small></span>
       <span class="dose-status">${CALL_STATUS[c.status] || esc(c.status)}</span>
-    </li>`).join("")}</ul>` : `<p class="empty">No calls in the last 7 days.</p>`;
+    </li>`).join("")}</ul>` : `<p class="empty">No reminders in the last 7 days.</p>`;
 }
 
 // ---------- Notifications page (the bell) ----------
@@ -1070,7 +1249,7 @@ const NOTIF_FILTERS = {
   emergency: ["Emergencies", a => ["sos", "fall", "missed_checkin"].includes(a.type)],
   medicine: ["Medicines", a => ["missed_medicine", "low_stock", "out_of_stock"].includes(a.rule)],
   wellbeing: ["Wellbeing", a => ["low_mood", "poor_sleep", "repeated_pain"].includes(a.rule)],
-  calls: ["Calls", a => a.rule === "voice_unanswered"],
+  calls: ["Voice reminders", a => a.rule === "voice_unanswered"],
 };
 
 async function renderNotificationsPage() {

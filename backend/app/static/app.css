@@ -937,3 +937,23 @@ fieldset.days legend { font-weight: 700; margin-bottom: 0.35rem; }
   .page { padding: 1.25rem; }
   .page .row { flex-direction: column; align-items: stretch; gap: 0; }
 }
+
+/* ---------- Spoken reminders (elder screen) ---------- */
+.voice-start { font-size: 1.25rem; padding: 0.9rem 1.6rem; margin-top: 1rem; }
+.voice-on { margin-top: 0.8rem; color: var(--tulsi-deep); font-weight: 700; }
+.overlay.spoken { background: #0E2A47; gap: 1.2rem; }
+.spoken-label { font-size: 1.3rem; font-weight: 700; color: #BFE0F7; }
+.overlay h1.spoken-msg { font-size: clamp(1.6rem, 5.2vw, 2.6rem); line-height: 1.35; max-width: 30ch; font-weight: 700; }
+.spoken-done {
+  --size: min(62vw, 240px);
+  width: var(--size); height: var(--size); border-radius: 50%; border: 0; cursor: pointer;
+  background: #157F3B; color: #fff; font-family: var(--display); font-weight: 800;
+  font-size: calc(var(--size) * 0.16); margin: 0.8rem 0;
+  box-shadow: 0 0 0 12px rgba(21, 127, 59, 0.3), 0 0 0 24px rgba(21, 127, 59, 0.12);
+}
+.spoken-done:hover { background: #106A31; }
+.spoken-done:active { transform: scale(0.97); }
+.spoken-done:focus-visible { outline: 4px solid #fff; outline-offset: 6px; }
+.spoken-done small { display: block; font-family: var(--body); font-weight: 400; font-size: 0.4em; opacity: 0.9; }
+.overlay.spoken .btn.ghost { color: #fff; border-color: rgba(255, 255, 255, 0.6); background: transparent; font-size: 1.2rem; padding: 0.8rem 1.8rem; }
+.tip { background: var(--tulsi-soft); border-radius: var(--radius); padding: 0.9rem 1.1rem; margin-bottom: 1.2rem; line-height: 1.5; }
