@@ -173,11 +173,14 @@ select:focus {
   background: var(--ink);
   color: #fff;
   padding: 0.8rem 1.3rem;
-  border-radius: 999px;
+  border-radius: 16px;
   font-weight: 700;
+  text-align: center;
+  line-height: 1.4;
   transition: transform 0.25s ease, visibility 0.25s;
-  z-index: 50;
-  max-width: 90vw;
+  z-index: 60;
+  width: max-content;
+  max-width: min(90vw, 32rem);
   visibility: hidden;
 }
 
@@ -957,3 +960,53 @@ fieldset.days legend { font-weight: 700; margin-bottom: 0.35rem; }
 .spoken-done small { display: block; font-family: var(--body); font-weight: 400; font-size: 0.4em; opacity: 0.9; }
 .overlay.spoken .btn.ghost { color: #fff; border-color: rgba(255, 255, 255, 0.6); background: transparent; font-size: 1.2rem; padding: 0.8rem 1.8rem; }
 .tip { background: var(--tulsi-soft); border-radius: var(--radius); padding: 0.9rem 1.1rem; margin-bottom: 1.2rem; line-height: 1.5; }
+
+/* ---------- Consent, privacy policy, terms, delete account ---------- */
+.consent { max-width: 40rem; margin: 0 auto; padding: 2.5rem 1.5rem 3rem; }
+.consent .brand { margin-bottom: 2rem; }
+.consent h1 { font-size: clamp(1.8rem, 4.5vw, 2.4rem); line-height: 1.2; margin-bottom: 1.2rem; }
+.consent-points { list-style: none; padding: 0; margin: 0 0 1.2rem; display: grid; gap: 0.8rem; }
+.consent-points li { background: var(--surface); border: 2px solid var(--line); border-radius: var(--radius); padding: 0.9rem 1.1rem; line-height: 1.5; }
+.consent-points.big li { font-size: 1.3rem; }
+.consent-links { margin: 1rem 0; }
+.consent-check { display: flex; gap: 0.8rem; align-items: flex-start; font-weight: 700; line-height: 1.45; margin: 1.2rem 0 0.8rem; cursor: pointer; }
+.consent-check input { width: 1.6rem; height: 1.6rem; flex: 0 0 auto; margin-top: 0.1rem; accent-color: var(--tulsi); }
+.consent .btn { width: 100%; margin-top: 0.6rem; font-size: 1.15rem; padding: 1rem; }
+.consent .link { display: block; margin: 1rem auto 0; }
+
+.policy { max-width: 46rem; margin: 0 auto; padding: 1.5rem 1.5rem 4rem; }
+.policy .back { display: inline-block; margin-bottom: 1.2rem; font-weight: 700; }
+.policy h1 { font-size: 2.2rem; margin-bottom: 0.3rem; }
+.policy h2 { font-size: 1.3rem; margin: 2rem 0 0.6rem; }
+.policy p, .policy li { line-height: 1.65; max-width: 68ch; }
+.policy ul { padding-left: 1.3rem; display: grid; gap: 0.4rem; }
+
+.policy-links { font-size: 0.95rem; margin-top: 1.2rem; }
+.link.danger { color: var(--sos); font-weight: 700; }
+.del-confirm { margin-top: 1rem; padding: 1rem 1.1rem; border-radius: var(--radius); background: #FDECEC; line-height: 1.5; }
+.del-confirm .row { gap: 0.6rem; flex-wrap: wrap; }
+.elder-account { margin-top: 2rem; text-align: center; }
+.elder-account .del-confirm { text-align: left; }
+.policy-links a, .consent-links a, .policy a { color: var(--tulsi-deep); font-weight: 700; }
+.panel > .policy-links:first-child { margin-top: 0; }
+
+/* ---------- Typed or recorded reminders ---------- */
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.recorder { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem 1rem; margin: -0.2rem 0 1.2rem; }
+.recorder audio { height: 2.4rem; max-width: 100%; }
+.recorder .recording { border-color: var(--sos); color: var(--sos); }
+.rec-time { font-weight: 700; color: var(--sos); font-variant-numeric: tabular-nums; }
+fieldset.delivery { border: 0; padding: 0; margin: 0 0 1.2rem; display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: 0.6rem; }
+fieldset.delivery legend { font-weight: 700; margin-bottom: 0.5rem; }
+.delivery-pick { display: flex; gap: 0.7rem; align-items: flex-start; padding: 0.75rem 0.9rem; margin: 0;
+  border: 2px solid var(--line); border-radius: var(--radius); background: var(--surface); cursor: pointer; }
+.delivery-pick input { width: auto; margin-top: 0.25rem; accent-color: var(--tulsi); }
+.delivery-pick .d-icon { font-size: 1.3rem; line-height: 1.2; white-space: nowrap; }
+.delivery-pick small { display: block; color: var(--muted); font-size: 0.88rem; font-weight: 400; margin-top: 0.1rem; }
+.delivery-pick:has(input:checked) { border-color: var(--tulsi); background: var(--tulsi-soft); }
+.delivery-pick:has(input:disabled) { opacity: 0.55; cursor: not-allowed; }
+fieldset.when { border: 0; padding: 0; margin: 0 0 0.8rem; display: flex; gap: 0.5rem; flex-wrap: wrap; }
+fieldset.when legend { font-weight: 700; margin-bottom: 0.35rem; }
+.small-note { font-size: 0.9rem; margin: -0.3rem 0 1rem; }
+.inline-select select { width: auto; padding: 0.35rem 0.6rem; font-size: 0.9rem; border-radius: 10px; }
+.spoken-icon { font-size: clamp(3.5rem, 14vw, 5.5rem); line-height: 1; margin: 0; }

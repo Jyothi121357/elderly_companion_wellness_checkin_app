@@ -81,7 +81,9 @@ function route() {
   stopTimers();
   const user = store.get("user");
   const page = location.hash.replace("#/", "") || "";
+  if (page === "privacy" || page === "terms") return renderPolicy(page);  // readable without logging in
   if (!user || page === "login") return renderLogin();
+  if (user.consent_needed !== false) return renderConsent();  // agree to the privacy policy first
   if (user.role === "elder") return renderElder();
   if (page === "medicines") return renderMedicinesPage();
   if (page === "voice") return renderVoicePage();
@@ -90,6 +92,185 @@ function route() {
   return renderFamily();
 }
 window.addEventListener("hashchange", route);
+
+// ---------- Privacy policy, terms, consent and account deletion ----------
+// Plain-language documents. Have a lawyer review them before launch. If you change them, also
+// change PRIVACY_POLICY_VERSION in app/models.py so everyone is asked to agree again.
+const SUPPORT_EMAIL = "kishl.9964@gmail.com";  // change to the startup's support address
+const POLICY_DATE = "10 December 2026";
+
+const PRIVACY_HTML = `
+  <h1>Privacy policy</h1>
+  <p class="muted">Last updated ${POLICY_DATE}</p>
+  <p>Elder Companion helps older people tell their family they're okay each day, and alerts the family when something may be wrong.
+    This page explains what we collect, why, who can see it, and what you can do about it.</p>
+
+  <h2>What we collect</h2>
+  <ul>
+    <li><b>Account details:</b> mobile number or email address, and the name you give us.</li>
+    <li><b>About the elder:</b> name, phone, language, check-in time, and anything the family adds, such as address, date of birth, doctor and notes.</li>
+    <li><b>Daily wellbeing:</b> check-ins, and answers about mood, sleep and pain.</li>
+    <li><b>Medicines:</b> names, doses, times, stock, and whether each dose was taken.</li>
+    <li><b>Alerts:</b> missed check-ins, SOS, fall alerts, and the location sent with an SOS or fall alert.</li>
+    <li><b>Family contacts:</b> names, phone numbers and email addresses of the people to alert.</li>
+    <li><b>Reminders:</b> the messages set up for spoken reminders, and whether Done was tapped.</li>
+  </ul>
+  <p>Health information is sensitive. We collect only what the app needs to work.</p>
+
+  <h2>Why we use it</h2>
+  <ul>
+    <li>To log you in, using one-time codes sent by email or SMS.</li>
+    <li>To show the family the elder's check-ins, medicines and alerts.</li>
+    <li>To alert family contacts when a check-in is missed or an SOS is sent.</li>
+    <li>To speak reminders and send notifications to the elder's phone.</li>
+  </ul>
+  <p>We don't sell your data, show ads, or use it for anything unrelated to keeping the elder safe.</p>
+
+  <h2>Who can see it</h2>
+  <ul>
+    <li>The elder, and the family members linked to them in the app.</li>
+    <li>Family contacts receive only the alert messages sent to them.</li>
+    <li>Services we use to run the app process data only to provide that service: hosting and database,
+      email (Google Gmail or Amazon SES), SMS (Fast2SMS) and phone notifications (the browser's push service).</li>
+    <li>We share information with authorities only when the law requires it.</li>
+  </ul>
+
+  <h2>How long we keep it</h2>
+  <p>As long as the account is open. When you delete your account, the data is deleted from the app straight away,
+    and from backups within 30 days.</p>
+
+  <h2>Your choices</h2>
+  <ul>
+    <li><b>See and correct</b> your information in the app at any time.</li>
+    <li><b>Withdraw consent and delete your account</b> from the People page (family) or the bottom of the elder's screen.
+      Deleting a family account also deletes any elder that no other family member looks after.</li>
+    <li><b>Ask us anything</b> or raise a complaint by writing to <a href="mailto:${SUPPORT_EMAIL}">${SUPPORT_EMAIL}</a>.
+      We reply within 7 days.</li>
+  </ul>
+
+  <h2>Security</h2>
+  <p>Data travels over encrypted connections (https). Logins use one-time codes, so there are no passwords to steal.
+    No system is perfectly safe; if a breach affects you, we will tell you and the authorities as the law requires.</p>
+
+  <h2>Children</h2>
+  <p>Elder Companion is for adults. Please don't create accounts for anyone under 18.</p>`;
+
+const TERMS_HTML = `
+  <h1>Terms of use</h1>
+  <p class="muted">Last updated ${POLICY_DATE}</p>
+  <h2>What Elder Companion is</h2>
+  <p>A daily check-in, reminder and alert app for older people and their families. It helps people notice problems sooner.</p>
+
+  <h2>What it is not</h2>
+  <ul>
+    <li><b>It is not an emergency service.</b> In an emergency call <a href="tel:112">112</a> (or 108 for an ambulance) first.</li>
+    <li><b>It is not medical advice.</b> Medicine reminders follow what the family enters; always follow the doctor's instructions.</li>
+    <li><b>Alerts can be delayed or missed</b>: phones run out of battery, lose signal, or block notifications;
+      email and SMS can be slow. Don't rely on the app as the only way to look after someone.</li>
+  </ul>
+
+  <h2>Your responsibilities</h2>
+  <ul>
+    <li>Add an elder only with their knowledge and agreement, and add family contacts only with theirs.</li>
+    <li>Keep the information you enter correct, especially medicines and phone numbers.</li>
+    <li>Keep your phone and email safe, since anyone with them can receive your login code.</li>
+  </ul>
+
+  <h2>Changes and ending</h2>
+  <p>We may update the app and these terms; if the terms change, we'll ask you to agree again. You can delete your account at any time.</p>
+
+  <h2>Contact</h2>
+  <p>Questions: <a href="mailto:${SUPPORT_EMAIL}">${SUPPORT_EMAIL}</a>.</p>`;
+
+function renderPolicy(page) {
+  const user = store.get("user");
+  $app.innerHTML = `
+    <div class="policy">
+      <a class="link back" href="${user ? (user.consent_needed ? "#/consent" : "#/") : "#/login"}">← Back</a>
+      <article>${page === "terms" ? TERMS_HTML : PRIVACY_HTML}</article>
+    </div>`;
+  window.scrollTo(0, 0);
+}
+
+function renderConsent() {
+  const user = store.get("user");
+  const elder = user.role === "elder";
+  $app.innerHTML = `
+    <div class="consent">
+      <div class="brand"><span class="brand-dot"></span>Elder Companion</div>
+      <h1>${elder ? "Before we start" : "Your family's information, kept with care"}</h1>
+      ${elder ? `
+        <ul class="consent-points big">
+          <li>✓ Your family will see when you tap <b>“I'm okay”</b>.</li>
+          <li>✓ They will see your medicines and reminders.</li>
+          <li>✓ If you press <b>SOS</b>, they get your location.</li>
+          <li>✓ Nobody else sees it. We never sell it.</li>
+        </ul>` : `
+        <ul class="consent-points">
+          <li><b>What we keep:</b> check-ins, mood, sleep and pain answers, medicines, reminders, alerts and the location sent with an SOS.</li>
+          <li><b>Who sees it:</b> the elder and the family members you link. Contacts get only the alerts sent to them.</li>
+          <li><b>What we never do:</b> sell it, show ads, or use it for anything else.</li>
+          <li><b>Your control:</b> correct it anytime, and delete your account and data from the People page.</li>
+        </ul>
+        <p class="muted">Please add an elder only with their knowledge and agreement. Elder Companion is not an emergency service: in an emergency, call 112.</p>`}
+      <p class="consent-links">Read the full <a href="#/privacy">Privacy policy</a> and <a href="#/terms">Terms of use</a>.</p>
+      <label class="consent-check"><input type="checkbox" id="agreeBox">
+        <span>I agree to the Privacy policy and Terms of use${elder ? "" : ", and I have the elder's agreement to add them"}.</span></label>
+      <p class="field-error hidden" id="consentError" role="alert"></p>
+      <button class="btn" id="agreeBtn">Agree and continue</button>
+      <button class="link" id="notNow">Not now, log out</button>
+    </div>`;
+  document.getElementById("notNow").addEventListener("click", logout);
+  document.getElementById("agreeBtn").addEventListener("click", async e => {
+    const err = document.getElementById("consentError");
+    if (!document.getElementById("agreeBox").checked) {
+      err.textContent = "Please tick the box to agree.";
+      err.classList.remove("hidden");
+      return;
+    }
+    e.currentTarget.disabled = true;
+    try {
+      const updated = await api("/auth/consent", { method: "POST", body: { agree: true } });
+      store.set("user", { ...user, ...updated });
+      location.hash = elder ? "#/elder" : "#/family";
+      route();
+    } catch (ex) { err.textContent = ex.message; err.classList.remove("hidden"); e.currentTarget.disabled = false; }
+  });
+}
+
+// "Delete my account": a panel where the person types DELETE to confirm
+function deleteAccountPanel(boxId, elderName) {
+  const box = document.getElementById(boxId);
+  if (!box) return;
+  const user = store.get("user");
+  const elder = user.role === "elder";
+  box.innerHTML = `
+    <p class="policy-links"><a href="#/privacy">Privacy policy</a> · <a href="#/terms">Terms of use</a></p>
+    <button class="link danger" id="delStart">Delete my account</button>
+    <div class="del-confirm hidden" id="delConfirm">
+      <p><b>This can't be undone.</b> ${elder
+        ? "Your check-ins, medicines, reminders and alerts will be deleted, and your family will no longer see them."
+        : `Your login will be deleted. ${elderName ? esc(elderName) + "'s records will also be deleted if nobody else in the family looks after them." : ""}`}</p>
+      <div class="field"><label for="delWord">Type DELETE to confirm</label><input id="delWord" autocomplete="off"></div>
+      <div class="row">
+        <button class="btn danger" id="delGo">Delete everything</button>
+        <button class="btn ghost" id="delCancel">Cancel</button>
+      </div>
+    </div>`;
+  const panel = document.getElementById("delConfirm");
+  document.getElementById("delStart").addEventListener("click", () => { panel.classList.remove("hidden"); document.getElementById("delWord").focus(); });
+  document.getElementById("delCancel").addEventListener("click", () => panel.classList.add("hidden"));
+  document.getElementById("delGo").addEventListener("click", async e => {
+    const word = document.getElementById("delWord").value;
+    if (word.trim().toUpperCase() !== "DELETE") return toast("Type DELETE to confirm.", true);
+    e.currentTarget.disabled = true;
+    try {
+      await api("/auth/me", { method: "DELETE", body: { confirm: word } });
+      logout();
+      toast("Your account and data have been deleted.");
+    } catch (ex) { toast(ex.message, true); e.currentTarget.disabled = false; }
+  });
+}
 
 // ---------- Login ----------
 const LOGIN_ART = `
@@ -126,7 +307,7 @@ function renderLogin() {
             <li><b>11:00</b><span>Next contact is alerted, until someone responds</span></li>
           </ol>
         </div>
-        <p class="muted">Works on any phone, including a press-1 call.</p>
+        <p class="muted">Works on any phone. Reminders can be spoken aloud in Kannada, Hindi, Tamil, Telugu or English.</p>
       </div>
       <div class="login-form">
         <h2>Namaste <span aria-hidden="true">🙏</span></h2>
@@ -168,6 +349,7 @@ function renderLogin() {
           <button class="btn big" type="submit">Log in</button>
           <p class="resend">Didn't get it? <button class="link" type="button" id="resend">Send it again</button></p>
         </form>
+        <p class="policy-links muted">By logging in you agree to our <a href="#/terms">Terms</a> and <a href="#/privacy">Privacy policy</a>.</p>
 
         <div class="demo-numbers muted hidden" id="demoNumbers">
           Demo numbers:
@@ -320,7 +502,9 @@ async function renderElder() {
       </button>
       <div class="meds" id="meds"></div>
       <div class="elder-foot"><button class="link" id="fallTest">Test the fall alert</button></div>
+      <div class="elder-account" id="elderAccount"></div>
     </div>`;
+  deleteAccountPanel("elderAccount");
 
   const okay = document.getElementById("okay");
   const sub = document.getElementById("elderSub");
@@ -560,42 +744,71 @@ async function pollSpoken(elderId) {
 
 function closeSpoken() {
   if (window.speechSynthesis) speechSynthesis.cancel();
+  if (voice.player) { voice.player.pause(); voice.player = null; }
   voice.overlay?.remove();
   voice.overlay = null;
   voice.shownId = null;
 }
 
+// Plays a recorded message `times` times with a short pause between. Resolves when finished.
+function playRecording(url, times = 1) {
+  return new Promise(resolve => {
+    const audio = new Audio(url);
+    voice.player = audio;
+    let left = times;
+    audio.onended = () => { left -= 1; left > 0 ? setTimeout(() => audio.play().catch(resolve), 1500) : resolve(true); };
+    audio.onerror = () => resolve(false);
+    audio.play().catch(() => resolve(false));  // blocked until the screen has been tapped once
+  });
+}
+
 async function showSpoken(elderId, p) {
   voice.shownId = p.id;
+  const delivery = p.delivery === "recording" && !p.has_recording ? "both" : p.delivery;
+  const showText = delivery !== "speak" || p.kind !== "custom";
   const ov = document.createElement("div");
   ov.className = "overlay spoken";
   ov.setAttribute("role", "alertdialog");
   ov.setAttribute("aria-labelledby", "spokenTitle");
   ov.lang = p.language;
+  const again = delivery === "recording" ? "🎙️ Play again" : delivery === "text" ? "" : "🔊 Say it again";
+  // A name made from the message itself would just repeat it: show "Reminder" instead
+  const title = p.message.startsWith(p.label.replace(/…$/, "")) ? "Reminder" : p.label;
   ov.innerHTML = `
-    <p class="spoken-label">${p.attempt === 2 ? "🔁 " : "🔔 "}${esc(p.label)}${p.attempt === 0 ? " (test)" : ""}</p>
-    <h1 id="spokenTitle" class="spoken-msg">${esc(p.message)}</h1>
+    <p class="spoken-label">${p.attempt === 2 ? "🔁 " : "🔔 "}${esc(title)}${p.attempt === 0 ? " (test)" : ""}</p>
+    ${delivery === "recording" ? `<p class="spoken-icon" aria-hidden="true">🎙️</p>` : ""}
+    ${delivery === "speak" && !showText ? `<p class="spoken-icon" aria-hidden="true">🔊</p>` : ""}
+    <h1 id="spokenTitle" class="spoken-msg ${showText ? "" : "sr-only"}">${esc(p.message)}</h1>
     <button class="spoken-done" id="spokenDone">✓ ${esc(p.done_word)}${p.language === "en" ? "" : `<small>Done</small>`}</button>
-    <button class="btn ghost" id="spokenAgain">🔊 Say it again</button>`;
+    ${again ? `<button class="btn ghost" id="spokenAgain">${again}</button>` : ""}`;
   document.body.appendChild(ov);
   voice.overlay = ov;
   ov.querySelector("#spokenDone").focus();
 
-  const speak = async (times) => { await chime(); return say(p.message, p.language, times); };
-  ov.querySelector("#spokenAgain").addEventListener("click", () => { voice.on = true; speak(1); });
+  const deliver = async (times) => {
+    await chime();
+    if (delivery === "text") return;
+    if (delivery === "recording") {
+      try { return playRecording(await recordingUrl(elderId, p.reminder_id), times); }
+      catch { return say(p.message, p.language, times); }  // recording missing: read the text instead
+    }
+    return say(p.message, p.language, times);
+  };
+  ov.querySelector("#spokenAgain")?.addEventListener("click", () => { voice.on = true; deliver(1); });
   ov.querySelector("#spokenDone").addEventListener("click", async e => {
     e.currentTarget.disabled = true;
     try {
       await api(`/elders/${elderId}/voice/prompts/${p.id}/done`, { method: "POST" });
       closeSpoken();
-      if (voice.on) say(THANKS[p.language] || THANKS.en, p.language);
+      if (voice.on && delivery !== "text") say(THANKS[p.language] || THANKS.en, p.language);
       if (p.kind !== "custom" && p.attempt !== 0) voice.refresh?.();  // show the check-in / dose as done
       toast("Done ✓");
     } catch (err) { toast(err.message, true); e.currentTarget.disabled = false; }
   });
 
   if (p.status === "pending") api(`/elders/${elderId}/voice/prompts/${p.id}/spoken`, { method: "POST" }).catch(() => {});
-  if (voice.on) speak(2);
+  if (voice.on) deliver(2);
+  else if (delivery === "text") chime();
 }
 
 function startSpokenReminders(elderId) {
@@ -756,6 +969,7 @@ function renderStatus(elder, s) {
     detail = `The check-in was due at ${fmtDeadline(s.checkin_deadline)}. Contacts are being alerted one by one.`;
   }
   const el = document.getElementById("status");
+  if (!el) return;  // they moved to another page before this loaded
   el.className = cls;
   el.innerHTML = `<h1>${title}</h1><p>${detail}</p>
     <div class="actions">
@@ -1005,10 +1219,12 @@ async function renderPeoplePage() {
       <p class="muted">Details about ${esc(e.name)} and everyone who looks after them.</p>
       <section><h2>About ${esc(e.name)}</h2><div class="panel" id="elderDetails"></div></section>
       <section><h2>Who takes care</h2><div class="panel" id="caregivers"></div></section>
+      <section><h2>Your account and privacy</h2><div class="panel" id="accountBox"></div></section>
     </div>`);
   if (!elder) return;
   renderElderDetails(elder);
   renderCaregivers(elder);
+  deleteAccountPanel("accountBox", elder.name);
 }
 
 function renderElderDetails(elder) {
@@ -1116,7 +1332,7 @@ async function renderCaregivers(elder) {
 
 // ---------- Voice reminders page ----------
 const VOICE_LANGS = { en: "English", hi: "Hindi", kn: "Kannada", ta: "Tamil", te: "Telugu" };
-const VOICE_KINDS = { checkin: "Daily check-in", medicine: "Medicine reminder", custom: "My own message" };
+const VOICE_KINDS = { custom: "My own message", checkin: "Daily check-in", medicine: "Medicine reminder" };
 const DAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const CALL_STATUS = { pending: "Waiting for their screen", spoken: "Said aloud, waiting for Done", done: "✓ Done tapped",
   repeated: "No reply, said again", ignored: "No reply, family told",
@@ -1131,14 +1347,44 @@ function daysText(days) {
   return days.map(d => DAY_NAMES[d]).join(", ");
 }
 
+const DELIVERY = {
+  both: { icon: "📝🔊", name: "Text and spoken", hint: "Shown in big text and read aloud" },
+  speak: { icon: "🔊", name: "Spoken aloud", hint: "Read aloud by the phone" },
+  text: { icon: "📝", name: "Text on screen", hint: "Big text with a chime, no speaking" },
+  recording: { icon: "🎙️", name: "My recorded voice", hint: "Your own voice, played on their phone" },
+};
+const DELIVERY_ORDER = ["both", "speak", "text", "recording"];
+const MAX_RECORD_SECONDS = 60;
+const recordingCache = new Map();  // reminder id -> blob URL
+
+// Recordings need the login token, so fetch them and play from a local blob URL
+async function recordingUrl(elderId, reminderId, fresh = false) {
+  if (!fresh && recordingCache.has(reminderId)) return recordingCache.get(reminderId);
+  const res = await fetch(`/elders/${elderId}/voice/reminders/${reminderId}/recording`,
+    { headers: { Authorization: "Bearer " + store.get("token") } });
+  if (!res.ok) throw new Error("Couldn't load the recording.");
+  const url = URL.createObjectURL(await res.blob());
+  recordingCache.set(reminderId, url);
+  return url;
+}
+
+function whenText(r) {
+  const times = r.times.map(t => fmtDeadline(t)).join(", ");
+  if (r.once_date) {
+    const d = new Date(r.once_date + "T00:00:00").toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
+    return `Once on ${d} at ${times}`;
+  }
+  return `${times}, ${daysText(r.days)}`;
+}
+
 async function renderVoicePage() {
   const elder = await famPage("voice", e => `
     <div class="page">
-      <h1>Voice reminders</h1>
-      <p class="muted">For anyone who finds reading hard: at the times you choose, ${esc(e.name)}'s phone or tablet says the message aloud in their language
-        and shows a big green Done button. If they don't tap it, it's said again after 10 minutes, then the first caregiver is told.</p>
+      <h1>Reminders for ${esc(e.name)}</h1>
+      <p class="muted">Type or record anything you want ${esc(e.name)} reminded about. At the time you choose, their phone or tablet
+        shows it, says it aloud or plays your voice, with a big green Done button. If they don't tap it, it's repeated after 10 minutes, then the first caregiver is told.</p>
       <div class="tip">📱 <b>On ${esc(e.name)}'s phone:</b> log in as ${esc(e.name)}, tap <b>“Turn on spoken reminders”</b> once and allow notifications.
-        Reminders are spoken while that screen is open; when the phone is locked, a notification wakes it and opens the app when tapped.</div>
+        Reminders come up while that screen is open; when the phone is locked, a notification wakes it and opens the app when tapped.</div>
       <div class="panel" id="voiceList"></div>
       <section><h2>Recent reminders</h2><div class="panel" id="voiceCalls"></div></section>
     </div>`);
@@ -1150,59 +1396,196 @@ async function renderVoiceReminders(elder) {
   let reminders;
   try { reminders = await api(`/elders/${elder.id}/voice/reminders`); } catch (err) { toast(err.message, true); return; }
   const defLang = VOICE_LANGS[elder.language] ? elder.language : "en";
+  const today = new Date().toISOString().slice(0, 10);
+  const deliveryOptions = (r) => DELIVERY_ORDER
+    .filter(k => k !== "recording" || r.has_recording)
+    .map(k => `<option value="${k}" ${k === r.delivery ? "selected" : ""}>${DELIVERY[k].icon} ${DELIVERY[k].name}</option>`).join("");
   box.innerHTML = `
     ${reminders.length ? reminders.map(r => `
-      <div class="med ${r.is_active ? "" : "paused"}">
+      <div class="med reminder ${r.is_active ? "" : "paused"}">
         <div class="med-top">
-          <div><b>${esc(r.label)}</b> <span class="tag">${VOICE_KINDS[r.kind]}</span> <span class="tag">${VOICE_LANGS[r.language]}</span>
-            <small>${r.times.map(t => fmtDeadline(t)).join(", ")}, ${daysText(r.days)}${r.is_active ? "" : ", paused"}</small>
-            <p class="preview">They'll hear: "${esc(r.preview)}"</p></div>
+          <div><b>${esc(r.label)}</b> <span class="tag">${VOICE_KINDS[r.kind]}</span>
+            ${r.delivery !== "recording" && r.delivery !== "text" ? `<span class="tag">${VOICE_LANGS[r.language]}</span>` : ""}
+            <small>${whenText(r)}${r.is_active ? "" : r.once_date ? ", finished" : ", paused"}</small>
+            ${r.delivery === "recording"
+              ? `<p class="preview">🎙️ Your recorded voice${r.kind === "custom" && r.preview !== r.label ? `, with the text “${esc(r.preview)}”` : ""}</p>`
+              : `<p class="preview">${DELIVERY[r.delivery].icon} “${esc(r.preview)}”</p>`}</div>
           <button class="link" data-delvoice="${r.id}" aria-label="Remove ${esc(r.label)}">Remove</button>
         </div>
         <div class="voice-actions">
-          <button class="btn ghost small" data-play="${r.id}">▶ Play here</button>
+          <label class="inline-select"><span class="sr-only">How ${esc(elder.name)} gets it</span>
+            <select data-delivery="${r.id}">${deliveryOptions(r)}</select></label>
+          <button class="btn ghost small" data-play="${r.id}">▶ Preview</button>
           <button class="btn ghost small" data-testcall="${r.id}">📱 Send to ${esc(elder.name)}'s phone now</button>
-          <button class="btn ghost small" data-toggle="${r.id}" data-on="${r.is_active}">${r.is_active ? "Pause" : "Turn on"}</button>
+          ${r.once_date && !r.is_active ? "" : `<button class="btn ghost small" data-toggle="${r.id}" data-on="${r.is_active}">${r.is_active ? "Pause" : "Turn on"}</button>`}
         </div>
-      </div>`).join("") : `<p class="empty">No voice reminders yet. Add one below.</p>`}
-    <details class="add" ${reminders.length ? "" : "open"}><summary>Add a voice reminder</summary>
-      <form id="addVoice">
-        <div class="row">
-          <div class="field"><label for="vLabel">Name</label><input id="vLabel" placeholder="Morning check-in" required></div>
-          <div class="field"><label for="vKind">What should it say?</label>
-            <select id="vKind">${Object.entries(VOICE_KINDS).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select></div>
+      </div>`).join("") : `<p class="empty">No reminders yet. Add one below.</p>`}
+    <details class="add" ${reminders.length ? "" : "open"}><summary>Add a reminder</summary>
+      <form id="addVoice" novalidate>
+        <div class="field"><label for="vKind">Type of reminder</label>
+          <select id="vKind">${["custom", "checkin", "medicine"].map(k => `<option value="${k}">${VOICE_KINDS[k]}</option>`).join("")}</select></div>
+
+        <div id="vMsgBox">
+          <div class="field"><label for="vMsg">What should we remind ${esc(elder.name)}?</label>
+            <textarea id="vMsg" rows="3" maxlength="500" placeholder="Amma, please drink a glass of water and take a short walk."></textarea>
+            <small class="muted">Type it in the language ${esc(elder.name)} understands best, or record your voice below.</small></div>
+          <div class="recorder" id="recorder">
+            <button class="btn ghost small" type="button" id="recBtn">🎤 Record your voice instead</button>
+            <span class="rec-time hidden" id="recTime" aria-live="polite"></span>
+            <audio id="recPlayer" controls class="hidden"></audio>
+            <button class="link hidden" type="button" id="recDelete">Remove recording</button>
+          </div>
         </div>
+
+        <fieldset class="delivery"><legend>How should ${esc(elder.name)} get it?</legend>
+          ${DELIVERY_ORDER.map(k => `
+            <label class="delivery-pick ${k === "recording" ? "needs-rec" : ""}">
+              <input type="radio" name="vDelivery" value="${k}" ${k === "both" ? "checked" : ""} ${k === "recording" ? "disabled" : ""}>
+              <span class="d-icon" aria-hidden="true">${DELIVERY[k].icon}</span>
+              <span><b>${DELIVERY[k].name}</b><small>${k === "recording" ? "Record your voice above first" : DELIVERY[k].hint}</small></span>
+            </label>`).join("")}
+        </fieldset>
+
         <div class="row">
-          <div class="field"><label for="vLang">Language</label>
+          <div class="field"><label for="vLang">Spoken language</label>
             <select id="vLang">${Object.entries(VOICE_LANGS).map(([k, v]) => `<option value="${k}" ${k === defLang ? "selected" : ""}>${v}</option>`).join("")}</select></div>
-          <div class="field"><label for="vTimes">Times</label><input id="vTimes" placeholder="08:00, 21:00" required></div>
+          <div class="field"><label for="vLabel">Short name for this list (optional)</label><input id="vLabel" maxlength="100" placeholder="Water and walk"></div>
         </div>
-        <fieldset class="days"><legend>Days</legend>
+
+        <fieldset class="when"><legend>When?</legend>
+          <label class="day-pick"><input type="radio" name="vWhen" value="repeat" checked> Repeat</label>
+          <label class="day-pick"><input type="radio" name="vWhen" value="once"> Just once</label>
+        </fieldset>
+        <div class="row">
+          <div class="field"><label for="vTimes">Time(s)</label><input id="vTimes" placeholder="08:00, 21:00" inputmode="numeric" required>
+            <small class="muted">24-hour, separated by commas</small></div>
+          <div class="field hidden" id="vDateField"><label for="vDate">Date</label><input type="date" id="vDate" min="${today}" value="${today}"></div>
+        </div>
+        <fieldset class="days" id="vDays"><legend>Days</legend>
           ${DAY_NAMES.map((d, i) => `<label class="day-pick"><input type="checkbox" value="${i}" checked> ${d}</label>`).join("")}</fieldset>
-        <div class="field hidden" id="vMsgField"><label for="vMsg">Message to speak (type it in the chosen language)</label>
-          <textarea id="vMsg" rows="3" placeholder="Amma, lunch is in the fridge. Please eat at 1 o'clock."></textarea></div>
-        <p class="muted" style="font-size:.9rem;margin:-.3rem 0 1rem">The ready-made Kannada, Hindi, Tamil and Telugu messages should be checked by a native speaker before real use.</p>
-        <button class="btn small" type="submit">Add voice reminder</button>
+
+        <p class="muted small-note">The ready-made Kannada, Hindi, Tamil and Telugu check-in and medicine messages should be checked by a native speaker before real use.</p>
+        <div class="voice-actions">
+          <button class="btn ghost small" type="button" id="vPreview">▶ Preview</button>
+          <button class="btn small" type="submit" id="vSave">Save reminder</button>
+        </div>
       </form>
     </details>`;
+
   const reload = () => { renderVoiceReminders(elder); renderVoiceCalls(elder); };
+  const form = document.getElementById("addVoice");
+  const radios = [...form.querySelectorAll("input[name=vDelivery]")];
+  const recRadio = radios.find(r => r.value === "recording");
+  const chosen = () => radios.find(r => r.checked).value;
+  const setDelivery = v => radios.forEach(r => { r.checked = r.value === v; });
+
+  // Kind: the ready-made check-in / medicine messages don't need a typed message or recording
   document.getElementById("vKind").addEventListener("change", e => {
-    document.getElementById("vMsgField").classList.toggle("hidden", e.target.value !== "custom");
+    const custom = e.target.value === "custom";
+    document.getElementById("vMsgBox").classList.toggle("hidden", !custom);
+    if (!custom && chosen() === "recording") setDelivery("both");
+    recRadio.closest("label").classList.toggle("hidden", !custom);
   });
-  document.getElementById("addVoice").addEventListener("submit", async e => {
+  // Repeat or just once
+  form.querySelectorAll("input[name=vWhen]").forEach(r => r.addEventListener("change", () => {
+    const once = form.querySelector("input[name=vWhen]:checked").value === "once";
+    document.getElementById("vDateField").classList.toggle("hidden", !once);
+    document.getElementById("vDays").classList.toggle("hidden", once);
+  }));
+
+  // ---- Recording your voice ----
+  let recorder = null, chunks = [], recBlob = null, timer = null;
+  const recBtn = document.getElementById("recBtn"), recTime = document.getElementById("recTime");
+  const player = document.getElementById("recPlayer"), recDelete = document.getElementById("recDelete");
+  const showRecording = blob => {
+    recBlob = blob;
+    player.src = URL.createObjectURL(blob);
+    player.classList.remove("hidden"); recDelete.classList.remove("hidden");
+    recBtn.textContent = "🎤 Record again";
+    recRadio.disabled = false;
+    recRadio.closest("label").querySelector("small").textContent = DELIVERY.recording.hint;
+    setDelivery("recording");
+  };
+  recDelete.addEventListener("click", () => {
+    recBlob = null; player.removeAttribute("src");
+    player.classList.add("hidden"); recDelete.classList.add("hidden");
+    recBtn.textContent = "🎤 Record your voice instead";
+    recRadio.disabled = true;
+    recRadio.closest("label").querySelector("small").textContent = "Record your voice above first";
+    if (chosen() === "recording") setDelivery("both");
+  });
+  recBtn.addEventListener("click", async () => {
+    if (recorder && recorder.state === "recording") { recorder.stop(); return; }
+    if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) return toast("This browser can't record. Try Chrome.", true);
+    let stream;
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+    catch { return toast("Please allow the microphone to record.", true); }
+    const type = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg"].find(t => MediaRecorder.isTypeSupported(t)) || "";
+    recorder = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
+    chunks = [];
+    recorder.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
+    recorder.onstop = () => {
+      clearInterval(timer);
+      stream.getTracks().forEach(t => t.stop());
+      recBtn.classList.remove("recording");
+      recTime.classList.add("hidden");
+      if (chunks.length) showRecording(new Blob(chunks, { type: (recorder.mimeType || "audio/webm").split(";")[0] }));
+    };
+    recorder.start();
+    let secs = 0;
+    recBtn.textContent = "⏹ Stop recording"; recBtn.classList.add("recording");
+    recTime.textContent = "Recording… 0:00"; recTime.classList.remove("hidden");
+    timer = setInterval(() => {
+      secs += 1;
+      recTime.textContent = `Recording… 0:${String(secs).padStart(2, "0")} (up to 1:00)`;
+      if (secs >= MAX_RECORD_SECONDS) recorder.stop();
+    }, 1000);
+  });
+
+  // ---- Preview: exactly as the parent will get it ----
+  document.getElementById("vPreview").addEventListener("click", () => {
+    const d = chosen(), kind = val("vKind");
+    if (d === "recording" && recBlob) { chime().then(() => player.play()); return; }
+    const text = kind === "custom" ? val("vMsg").trim() : null;
+    if (kind === "custom" && !text) return toast("Type the message first.", true);
+    if (kind !== "custom") return toast("Save it, then press ▶ Preview on the list to hear the ready-made message.");
+    if (d === "text") { chime(); return toast(`${elder.name} will see this in big text, with a chime.`); }
+    chime().then(() => say(text, val("vLang")));
+  });
+
+  // ---- Save ----
+  form.addEventListener("submit", async e => {
     e.preventDefault();
-    const days = [...box.querySelectorAll(".day-pick input:checked")].map(i => Number(i.value));
-    if (!days.length) return toast("Choose at least one day.", true);
+    const kind = val("vKind"), d = chosen();
+    const once = form.querySelector("input[name=vWhen]:checked").value === "once";
+    const days = [...form.querySelectorAll("#vDays input:checked")].map(i => Number(i.value));
     const times = val("vTimes").split(/[,\s]+/).filter(Boolean).map(t => t.padStart(5, "0"));
+    const message = kind === "custom" ? val("vMsg").trim() : null;
+    if (!times.length) return toast("Add at least one time, like 08:00.", true);
+    if (!once && !days.length) return toast("Choose at least one day.", true);
+    if (once && !val("vDate")) return toast("Choose the date.", true);
+    if (kind === "custom" && !message && !(d === "recording" && recBlob)) return toast("Type the message, or record your voice.", true);
+    const label = val("vLabel").trim() || (kind === "custom"
+      ? (message ? message.slice(0, 40) + (message.length > 40 ? "…" : "") : "Voice message")
+      : VOICE_KINDS[kind]);
+    const btn = document.getElementById("vSave");
+    btn.disabled = true;
     try {
-      await api(`/elders/${elder.id}/voice/reminders`, { method: "POST", body: {
-        label: val("vLabel").trim(), kind: val("vKind"), language: val("vLang"), times, days,
-        message: val("vKind") === "custom" ? val("vMsg").trim() : null } });
-      toast("Voice reminder added."); reload();
-    } catch (err) { toast(err.message, true); }
+      const r = await api(`/elders/${elder.id}/voice/reminders`, { method: "POST", body: {
+        label, kind, language: val("vLang"), times, days: once ? [0, 1, 2, 3, 4, 5, 6] : days,
+        once_date: once ? val("vDate") : null, delivery: d, message } });
+      if (d === "recording" && recBlob) {
+        const res = await fetch(`/elders/${elder.id}/voice/reminders/${r.id}/recording`, {
+          method: "PUT", headers: { Authorization: "Bearer " + store.get("token"), "Content-Type": recBlob.type || "audio/webm" }, body: recBlob });
+        if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || "Couldn't save the recording.");
+      }
+      toast("Reminder saved."); reload();
+    } catch (err) { toast(err.message, true); btn.disabled = false; }
   });
+
+  // ---- The list ----
   box.querySelectorAll("[data-delvoice]").forEach(b => b.addEventListener("click", async () => {
-    if (!confirm("Remove this voice reminder?")) return;
+    if (!confirm("Remove this reminder?")) return;
     try { await api(`/elders/${elder.id}/voice/reminders/${b.dataset.delvoice}`, { method: "DELETE" }); toast("Removed."); reload(); }
     catch (err) { toast(err.message, true); }
   }));
@@ -1212,17 +1595,29 @@ async function renderVoiceReminders(elder) {
       reload();
     } catch (err) { toast(err.message, true); }
   }));
-  box.querySelectorAll("[data-play]").forEach(b => b.addEventListener("click", () => {
+  box.querySelectorAll("[data-delivery]").forEach(s => s.addEventListener("change", async () => {
+    try {
+      await api(`/elders/${elder.id}/voice/reminders/${s.dataset.delivery}`, { method: "PATCH", body: { delivery: s.value } });
+      toast(`Now: ${DELIVERY[s.value].name}.`); reload();
+    } catch (err) { toast(err.message, true); }
+  }));
+  box.querySelectorAll("[data-play]").forEach(b => b.addEventListener("click", async () => {
     const r = reminders.find(x => x.id === Number(b.dataset.play));
+    if (r.delivery === "recording") {
+      try { const a = new Audio(await recordingUrl(elder.id, r.id, true)); await chime(); a.play(); }
+      catch (err) { toast(err.message, true); }
+      return;
+    }
+    if (r.delivery === "text") { chime(); return toast(`${elder.name} will see: “${r.preview}”`); }
     if (!window.speechSynthesis) return toast("This browser can't speak. Try Chrome.", true);
     if (r.language !== "en" && !voiceFor(r.language)) toast(`This computer may not have a ${VOICE_LANGS[r.language]} voice; phones usually do.`);
-    say(r.preview, r.language);
+    chime().then(() => say(r.preview, r.language));
   }));
   box.querySelectorAll("[data-testcall]").forEach(b => b.addEventListener("click", async () => {
     b.disabled = true;
     try {
       await api(`/elders/${elder.id}/voice/reminders/${b.dataset.testcall}/test`, { method: "POST" });
-      toast(`Sent. ${elder.name}'s screen will say it within 30 seconds.`);
+      toast(`Sent. ${elder.name}'s screen will show it within 30 seconds.`);
       renderVoiceCalls(elder);
     } catch (err) { toast(err.message, true); }
     b.disabled = false;

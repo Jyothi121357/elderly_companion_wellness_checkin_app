@@ -1,15 +1,17 @@
 """Login with a 10-digit mobile number or an email address + a one-time code."""
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.database import get_db
-from app.models import Elder, User, UserRole
-from app.schemas import OtpRequest, OtpRequestResponse, OtpVerify, TokenResponse, UserOut
+from app.models import PRIVACY_POLICY_VERSION, Elder, User, UserRole, utcnow
+from app.schemas import (ConsentIn, DeleteAccountIn, OtpRequest, OtpRequestResponse, OtpVerify, TokenResponse,
+                         UserOut)
 from app.security import create_access_token, create_otp, get_current_user, verify_otp
+from app.services.account import delete_account
 from app.services.notifications import send_login_code_email, send_login_code_sms
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -76,3 +78,24 @@ def verify(body: OtpVerify, db: Session = Depends(get_db)):
 @router.get("/me", response_model=UserOut)
 def me(user: User = Depends(get_current_user)):
     return user
+
+
+@router.post("/consent", response_model=UserOut)
+def consent(body: ConsentIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Record that the user agreed to the privacy policy and terms (shown once after the first login)."""
+    if not body.agree:
+        raise HTTPException(status_code=400, detail="You need to agree to use Elder Companion")
+    user.consent_at = utcnow()
+    user.consent_version = PRIVACY_POLICY_VERSION
+    db.commit()
+    return user
+
+
+@router.delete("/me", status_code=204)
+def delete_me(body: DeleteAccountIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Delete this account and its data. Elders that nobody else in the family looks after are deleted too."""
+    if body.confirm.strip().upper() != "DELETE":
+        raise HTTPException(status_code=400, detail='Type DELETE to confirm')
+    removed = delete_account(db, user)
+    logger.info("Account %s deleted (%s elder record(s) removed)", user.id, removed)
+    return Response(status_code=204)

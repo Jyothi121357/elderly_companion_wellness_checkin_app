@@ -102,6 +102,16 @@ class UserOut(BaseModel):
     name: str | None
     role: UserRole
     language: str
+    consent_needed: bool = True  # show the privacy consent screen before anything else
+    consent_at: datetime | None = None
+
+
+class ConsentIn(BaseModel):
+    agree: bool
+
+
+class DeleteAccountIn(BaseModel):
+    confirm: str  # must be the word DELETE, so it can't happen by accident
 
 
 class TokenResponse(BaseModel):
@@ -419,6 +429,9 @@ class DoseTake(BaseModel):
 
 # ---------- Voice reminders ----------
 VOICE_KINDS = {"checkin", "medicine", "custom"}
+# How the elder gets a reminder: text + spoken, spoken only, text only, or the family's recorded voice
+VOICE_DELIVERIES = {"both", "speak", "text", "recording"}
+MAX_RECORDING_BYTES = 1_000_000  # about a minute of speech
 VOICE_LANG_CODES = {"en", "hi", "kn", "ta", "te"}
 
 
@@ -438,6 +451,12 @@ def _clean_days(v: list[int]) -> list[int]:
     return sorted(set(v))
 
 
+def _check_delivery(v: str) -> str:
+    if v not in VOICE_DELIVERIES:
+        raise ValueError(f"Delivery must be one of {sorted(VOICE_DELIVERIES)}")
+    return v
+
+
 class VoiceReminderIn(BaseModel):
     label: str = Field(min_length=1, max_length=100)
     kind: str = "checkin"
@@ -445,6 +464,13 @@ class VoiceReminderIn(BaseModel):
     language: str = "en"
     times: list[time] = Field(min_length=1, max_length=8)
     days: list[int] = Field(default_factory=lambda: list(range(7)), min_length=1, max_length=7)
+    delivery: str = "both"
+    once_date: date | None = None  # set = only on this date instead of repeating on days
+
+    @field_validator("delivery")
+    @classmethod
+    def _delivery(cls, v: str) -> str:
+        return _check_delivery(v)
 
     @field_validator("kind")
     @classmethod
@@ -470,8 +496,9 @@ class VoiceReminderIn(BaseModel):
 
     @model_validator(mode="after")
     def _custom_needs_message(self):
-        if self.kind == "custom" and not (self.message and self.message.strip()):
-            raise ValueError("Type the message to be spoken")
+        # A recorded voice message may have no typed text; it's added right after saving.
+        if self.kind == "custom" and self.delivery != "recording" and not (self.message and self.message.strip()):
+            raise ValueError("Type the message, or choose to record your voice")
         return self
 
 
@@ -482,6 +509,14 @@ class VoiceReminderUpdate(BaseModel):
     times: list[time] | None = Field(default=None, min_length=1, max_length=8)
     days: list[int] | None = Field(default=None, min_length=1, max_length=7)
     is_active: bool | None = None
+    delivery: str | None = None
+    once_date: date | None = None
+    repeat: bool | None = None  # true = switch from "just once" back to repeating on days
+
+    @field_validator("delivery")
+    @classmethod
+    def _delivery(cls, v: str | None) -> str | None:
+        return None if v is None else _check_delivery(v)
 
     @field_validator("language")
     @classmethod
@@ -510,7 +545,10 @@ class VoiceReminderOut(BaseModel):
     times: list[str]
     days: list[int]
     is_active: bool
-    preview: str = ""  # what the elder will hear
+    delivery: str = "both"
+    once_date: date | None = None
+    has_recording: bool = False
+    preview: str = ""  # the message the elder will get
 
     @field_validator("times", mode="before")
     @classmethod
@@ -548,6 +586,9 @@ class VoicePromptOut(BaseModel):
     attempt: int  # 0 = test from the family, 1 = on time, 2 = repeat
     scheduled_time: time | None
     done_word: str  # the word on the Done button, in the elder's language
+    delivery: str = "both"  # both | speak | text | recording
+    reminder_id: int | None = None  # to fetch the recording
+    has_recording: bool = False
 
 
 class PushKeys(BaseModel):

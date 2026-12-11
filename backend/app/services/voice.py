@@ -67,7 +67,7 @@ def _due_medicines(db: Session, elder: Elder, at: time | None) -> list[Medicine]
 def build_message(db: Session, reminder: VoiceReminder, elder: Elder, at: time | None) -> str:
     lang = reminder.language if reminder.language in VOICE_LANGUAGES else "en"
     if reminder.kind == "custom":
-        return reminder.message or ""
+        return reminder.message or reminder.label
     if reminder.kind == "medicine":
         due = _due_medicines(db, elder, at) or db.scalars(select(Medicine).where(
             Medicine.elder_id == elder.id, Medicine.is_active.is_(True))).all()
@@ -150,7 +150,13 @@ def _alert_family_ignored(db: Session, elder: Elder, reminder: VoiceReminder, pr
 def process_reminder(db: Session, reminder: VoiceReminder, elder: Elder, now_utc: datetime) -> None:
     local_now = elder_local_now(elder, now_utc)
     today = local_now.date()
-    if today.weekday() not in reminder.day_list():
+    if reminder.once_date is not None:  # "just once" on a date
+        if today > reminder.once_date:  # the day has passed: switch it off
+            reminder.is_active = False
+            return
+        if today < reminder.once_date:
+            return
+    elif today.weekday() not in reminder.day_list():
         return
     created_local = elder_local_now(elder, reminder.created_at)
     wait = timedelta(minutes=get_settings().voice_retry_minutes)

@@ -1,13 +1,14 @@
-"""Voice reminders: the family sets them up; the elder's phone/tablet speaks them aloud with a Done button."""
+"""Voice reminders: the family types or records a message; the elder's phone/tablet gives it to them at the set
+time (text, spoken aloud, or the recorded voice) with a big Done button."""
 from datetime import timedelta
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models import User, VoiceCall, VoiceReminder, utcnow
-from app.schemas import (VoiceCallOut, VoicePromptOut, VoiceReminderIn, VoiceReminderOut,
+from app.schemas import (MAX_RECORDING_BYTES, VoiceCallOut, VoicePromptOut, VoiceReminderIn, VoiceReminderOut,
                          VoiceReminderUpdate, times_to_str)
 from app.security import get_current_user, get_elder_or_404, require_family
 from app.services.escalation import elder_local_now
@@ -19,6 +20,7 @@ router = APIRouter(prefix="/elders/{elder_id}/voice", tags=["voice reminders"])
 
 def to_out(db: Session, reminder: VoiceReminder) -> VoiceReminderOut:
     out = VoiceReminderOut.model_validate(reminder)
+    out.has_recording = reminder.audio_type is not None
     first = reminder.time_list()[0] if reminder.time_list() else None
     out.preview = build_message(db, reminder, reminder.elder, first)
     return out
@@ -45,7 +47,8 @@ def add_reminder(elder_id: int, body: VoiceReminderIn, user: User = Depends(get_
     require_family(db, user, elder)
     r = VoiceReminder(elder_id=elder.id, label=body.label, kind=body.kind,
                       message=body.message.strip() if body.message else None, language=body.language,
-                      times=times_to_str(body.times), days="".join(str(d) for d in body.days))
+                      times=times_to_str(body.times), days="".join(str(d) for d in body.days),
+                      delivery=body.delivery, once_date=body.once_date)
     db.add(r)
     db.commit()
     db.refresh(r)
@@ -63,11 +66,15 @@ def update_reminder(elder_id: int, reminder_id: int, body: VoiceReminderUpdate,
         changes["times"] = times_to_str(changes["times"])
     if changes.get("days") is not None:
         changes["days"] = "".join(str(d) for d in changes["days"])
+    if changes.pop("repeat", None):  # back to repeating on the chosen days
+        r.once_date = None
     for field, value in changes.items():
         if value is not None:
             setattr(r, field, value)
-    if r.kind == "custom" and not (r.message and r.message.strip()):
-        raise HTTPException(status_code=422, detail="Type the message to be spoken")
+    if "message" in changes and changes["message"] is not None:
+        r.message = changes["message"].strip() or None
+    if r.kind == "custom" and r.delivery != "recording" and not r.message:
+        raise HTTPException(status_code=422, detail="Type the message, or choose to record your voice")
     db.commit()
     db.refresh(r)
     return to_out(db, r)
@@ -102,7 +109,9 @@ def _prompt_out(p: VoiceCall) -> VoicePromptOut:
     r = p.reminder
     return VoicePromptOut(id=p.id, label=r.label if r else "Reminder", kind=r.kind if r else "custom",
                           language=p.language, message=p.message, status=p.status, attempt=p.attempt,
-                          scheduled_time=p.scheduled_time, done_word=DONE_WORD.get(p.language, "Done"))
+                          scheduled_time=p.scheduled_time, done_word=DONE_WORD.get(p.language, "Done"),
+                          delivery=r.delivery if r else "both", reminder_id=p.reminder_id,
+                          has_recording=bool(r and r.audio_type))
 
 
 def _elder_prompt(db: Session, user: User, elder_id: int, prompt_id: int):
@@ -147,3 +156,56 @@ def history(elder_id: int, days: int = Query(7, ge=1, le=90),
     since = elder_local_now(elder, utcnow()).date() - timedelta(days=days - 1)
     return db.scalars(select(VoiceCall).where(VoiceCall.elder_id == elder.id, VoiceCall.local_date >= since)
                       .order_by(VoiceCall.created_at.desc()).limit(100)).all()
+
+
+# ---------- Recorded voice messages ----------
+AUDIO_TYPES = ("audio/webm", "audio/ogg", "audio/mp4", "audio/mpeg", "audio/wav", "audio/x-wav", "audio/aac")
+
+
+@router.put("/reminders/{reminder_id}/recording", response_model=VoiceReminderOut)
+async def save_recording(elder_id: int, reminder_id: int, request: Request, user: User = Depends(get_current_user),
+                         db: Session = Depends(get_db)):
+    """Save the family's recorded voice for this reminder (the raw audio file is the request body)."""
+    elder = get_elder_or_404(db, user, elder_id)
+    require_family(db, user, elder)
+    r = _get(db, elder.id, reminder_id)
+    kind = request.headers.get("content-type", "").split(";")[0].strip().lower()
+    if kind not in AUDIO_TYPES:
+        raise HTTPException(status_code=415, detail="That isn't an audio recording")
+    data = await request.body()
+    if not data:
+        raise HTTPException(status_code=422, detail="The recording is empty")
+    if len(data) > MAX_RECORDING_BYTES:
+        raise HTTPException(status_code=413, detail="The recording is too long. Please keep it under a minute.")
+    r.audio, r.audio_type = data, kind
+    r.delivery = "recording"
+    db.commit()
+    db.refresh(r)
+    return to_out(db, r)
+
+
+@router.get("/reminders/{reminder_id}/recording")
+def get_recording(elder_id: int, reminder_id: int, user: User = Depends(get_current_user),
+                  db: Session = Depends(get_db)):
+    """The recorded voice, for the family to listen back and for the elder's screen to play."""
+    elder = get_elder_or_404(db, user, elder_id)
+    r = _get(db, elder.id, reminder_id)
+    if r.audio_type is None or not r.audio:
+        raise HTTPException(status_code=404, detail="No recording for this reminder")
+    return Response(content=r.audio, media_type=r.audio_type, headers={"Cache-Control": "private, max-age=300"})
+
+
+@router.delete("/reminders/{reminder_id}/recording", response_model=VoiceReminderOut)
+def delete_recording(elder_id: int, reminder_id: int, user: User = Depends(get_current_user),
+                     db: Session = Depends(get_db)):
+    elder = get_elder_or_404(db, user, elder_id)
+    require_family(db, user, elder)
+    r = _get(db, elder.id, reminder_id)
+    r.audio, r.audio_type = None, None
+    if r.delivery == "recording":
+        r.delivery = "both"
+    if r.kind == "custom" and not r.message:
+        r.message = r.label  # something to show and say instead
+    db.commit()
+    db.refresh(r)
+    return to_out(db, r)

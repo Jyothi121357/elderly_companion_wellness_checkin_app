@@ -12,6 +12,7 @@ from sqlalchemy import (
     DateTime,
     Enum,
     Float,
+    LargeBinary,
     ForeignKey,
     Integer,
     String,
@@ -26,6 +27,10 @@ from app.database import Base
 
 def utcnow() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+# Change this date whenever the privacy policy or terms change: everyone is asked to agree again.
+PRIVACY_POLICY_VERSION = "2026-12-10"
 
 
 class UserRole(str, enum.Enum):
@@ -77,8 +82,15 @@ class User(Base):
     language: Mapped[str] = mapped_column(String(10), default="en")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     alerts_seen_at: Mapped[datetime | None] = mapped_column(DateTime)  # last time they opened Notifications
+    consent_at: Mapped[datetime | None] = mapped_column(DateTime)  # when they agreed to the privacy policy
+    consent_version: Mapped[str | None] = mapped_column(String(20))  # which version they agreed to
 
     care_links: Mapped[list["CareLink"]] = relationship(back_populates="user", cascade="all, delete-orphan")
+
+    @property
+    def consent_needed(self) -> bool:
+        """True until they agree to the current privacy policy (asked again when the policy changes)."""
+        return self.consent_version != PRIVACY_POLICY_VERSION
 
 
 class Elder(Base):
@@ -251,7 +263,8 @@ class MedicineLog(Base):
 
 
 class VoiceReminder(Base):
-    """At set times the elder's phone/tablet speaks a message aloud in their language (for elders who can't read)."""
+    """At set times the elder's phone/tablet gives them a message: shown as text, spoken aloud, or both,
+    or a voice message the family recorded."""
 
     __tablename__ = "voice_reminders"
 
@@ -259,7 +272,12 @@ class VoiceReminder(Base):
     elder_id: Mapped[int] = mapped_column(ForeignKey("elders.id"), index=True)
     label: Mapped[str] = mapped_column(String(100))
     kind: Mapped[str] = mapped_column(String(20), default="checkin")  # checkin | medicine | custom
-    message: Mapped[str | None] = mapped_column(Text)  # only for kind=custom
+    message: Mapped[str | None] = mapped_column(Text)  # what the family typed (kind=custom)
+    # How the elder gets it: both (text + spoken) | speak | text | recording (the family's recorded voice)
+    delivery: Mapped[str] = mapped_column(String(12), default="both")
+    audio: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)  # the recording, loaded only when played
+    audio_type: Mapped[str | None] = mapped_column(String(40))  # e.g. audio/webm
+    once_date: Mapped[date | None] = mapped_column(Date)  # set = only on this date (then it switches off)
     language: Mapped[str] = mapped_column(String(10), default="en")
     times: Mapped[str] = mapped_column(String(100))  # elder's local times, e.g. "08:00,21:00"
     days: Mapped[str] = mapped_column(String(7), default="0123456")  # 0=Monday ... 6=Sunday

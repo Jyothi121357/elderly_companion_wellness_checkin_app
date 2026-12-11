@@ -207,3 +207,69 @@ def test_reminder_wakes_the_phone_and_drops_dead_subscriptions(db, fake_webpush)
     assert fake_webpush[0]["claims"]["sub"].startswith("mailto:")
     assert [s.endpoint for s in db.scalars(select(PushSubscription))] == ["https://push.example/ok"]
     assert "1 device" in db.scalars(select(VoiceCall)).one().detail
+
+
+# ---------- Typed or recorded messages, delivery choices, "just once" ----------
+def test_custom_message_delivery_and_recording(client, family, elder):
+    url = f"/elders/{elder['id']}/voice/reminders"
+    r = client.post(url, headers=family["headers"], json={
+        "label": "Water", "kind": "custom", "message": "  Amma, please drink water  ", "times": ["15:00"]}).json()
+    assert r["delivery"] == "both" and r["preview"] == "Amma, please drink water" and r["has_recording"] is False
+    assert client.post(url, headers=family["headers"], json={
+        "label": "X", "kind": "custom", "times": ["15:00"], "delivery": "loud"}).status_code == 422
+
+    # A recorded message needs no typed text
+    rec = client.post(url, headers=family["headers"], json={
+        "label": "From Ravi", "kind": "custom", "times": ["18:00"], "delivery": "recording"}).json()
+    assert rec["preview"] == "From Ravi"
+    rurl = f"{url}/{rec['id']}/recording"
+    audio = b"\x1aE\xdf\xa3" + b"0" * 2000  # looks like a small webm file
+    e = login(client, "9876500002")
+    assert client.put(rurl, headers={**e["headers"], "Content-Type": "audio/webm"}, content=audio).status_code == 403
+    assert client.put(rurl, headers={**family["headers"], "Content-Type": "text/plain"}, content=b"hi").status_code == 415
+    too_big = b"0" * 1_000_001
+    assert client.put(rurl, headers={**family["headers"], "Content-Type": "audio/webm"}, content=too_big).status_code == 413
+    saved = client.put(rurl, headers={**family["headers"], "Content-Type": "audio/webm;codecs=opus"}, content=audio)
+    assert saved.status_code == 200 and saved.json()["has_recording"] is True
+
+    # Both the family and the elder can play it
+    for who in (family, e):
+        got = client.get(rurl, headers=who["headers"])
+        assert got.status_code == 200 and got.content == audio and got.headers["content-type"] == "audio/webm"
+
+    # The elder's screen is told to play the recording
+    client.post(f"{url}/{rec['id']}/test", headers=family["headers"])
+    due = client.get(f"/elders/{elder['id']}/voice/due", headers=e["headers"]).json()[0]
+    assert due["delivery"] == "recording" and due["has_recording"] is True and due["reminder_id"] == rec["id"]
+
+    # Removing the recording goes back to text + spoken, using the label as the message
+    after = client.delete(rurl, headers=family["headers"]).json()
+    assert after["has_recording"] is False and after["delivery"] == "both" and after["preview"] == "From Ravi"
+    assert client.get(rurl, headers=family["headers"]).status_code == 404
+
+    # Change how it's delivered
+    upd = client.patch(f"{url}/{r['id']}", headers=family["headers"], json={"delivery": "text"}).json()
+    assert upd["delivery"] == "text"
+    assert client.patch(f"{url}/{r['id']}", headers=family["headers"], json={"message": "   "}).status_code == 422
+
+
+def test_just_once_reminder_fires_only_on_its_date(db):
+    from datetime import date
+    elder, r = make_elder_with_reminder(db, kind="custom", message="Doctor at 4", times="08:00",
+                                        once_date=date(2026, 12, 2))
+    run_voice_cycle(db, datetime(2026, 12, 1, 2, 31))  # the day before
+    assert db.scalars(select(VoiceCall)).all() == []
+    run_voice_cycle(db, datetime(2026, 12, 2, 2, 31))  # on the day
+    assert len(db.scalars(select(VoiceCall)).all()) == 1
+    run_voice_cycle(db, datetime(2026, 12, 3, 2, 31))  # day after: switched off, nothing new
+    assert len(db.scalars(select(VoiceCall)).all()) == 1 and db.get(VoiceReminder, r.id).is_active is False
+
+
+def test_once_and_repeat_switch(client, family, elder):
+    url = f"/elders/{elder['id']}/voice/reminders"
+    r = client.post(url, headers=family["headers"], json={
+        "label": "Doctor", "kind": "custom", "message": "Doctor today at 4", "times": ["14:00"],
+        "once_date": "2026-12-15"}).json()
+    assert r["once_date"] == "2026-12-15"
+    back = client.patch(f"{url}/{r['id']}", headers=family["headers"], json={"repeat": True, "days": [0, 3]}).json()
+    assert back["once_date"] is None and back["days"] == [0, 3]
