@@ -29,12 +29,17 @@ def request_otp(body: OtpRequest, db: Session = Depends(get_db)):
         raise HTTPException(status_code=503, detail=f"We couldn't send the {how} right now. Please try again.")
     if settings.otp_dev_mode:
         logger.warning("DEV OTP for %s: %s", body.target, code)
+    # Demo mode shows the code on screen only where it couldn't really be delivered: mobile numbers
+    # (SMS isn't set up yet), test runs that only print messages, or an email that failed to send.
+    # A code that really went out by email stays in the inbox.
+    emailed = bool(body.email) and result.success and settings.notify_mode == "live"
+    show_code = settings.otp_dev_mode and not emailed
     # TODO (production): rate-limit code requests per phone/email
     return OtpRequestResponse(
         message="Code sent",
         sent_to=body.target,
         expires_in_seconds=settings.otp_expire_minutes * 60,
-        dev_otp=code if settings.otp_dev_mode else None,
+        dev_otp=code if show_code else None,
         delivered=result.success,
         delivery_error=(None if result.success else result.detail) if settings.otp_dev_mode else None,
     )

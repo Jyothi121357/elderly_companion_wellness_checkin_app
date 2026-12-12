@@ -169,3 +169,9 @@ def test_auto_uses_ses_without_gmail_settings(monkeypatch):
     monkeypatch.setattr(settings, "gmail_address", "x@gmail.com")
     monkeypatch.setattr(settings, "gmail_app_password", "p")
     assert isinstance(n.email_provider(), n.GmailEmailProvider)
+
+
+def test_emailed_code_not_shown_on_screen(client, live_ses):
+    """In demo mode a code that really went out by email stays in the inbox; mobile codes still show."""
+    res = client.post("/auth/request-otp", json={"email": "priya@example.com"})
+    assert res.status_code == 200 and res.json()["delivered"] is True and res.json()["dev_otp"] is None
