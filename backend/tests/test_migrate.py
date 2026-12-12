@@ -48,3 +48,25 @@ def test_upgrade_postgres_if_available():
     with engine.begin() as conn:
         conn.execute(text("DROP SCHEMA public CASCADE; CREATE SCHEMA public"))
     check_upgrade(engine)
+
+
+def test_old_delivery_choices_become_voice(tmp_path):
+    from datetime import datetime
+
+    from sqlalchemy import create_engine, text
+
+    from app.migrate import upgrade_database
+    engine = create_engine(f"sqlite:///{tmp_path / 'old.db'}")
+    upgrade_database(engine)
+    with engine.begin() as conn:
+        conn.execute(text("INSERT INTO elders (id, name, phone, timezone, checkin_deadline, language, is_active, created_at) "
+                          "VALUES (1, 'Amma', '+919876500002', 'Asia/Kolkata', '10:00:00', 'kn', 1, :now)"),
+                     {"now": datetime(2026, 12, 1)})
+        for i, d in enumerate(["both", "speak", "recording", "text"], start=1):
+            conn.execute(text("INSERT INTO voice_reminders (id, elder_id, label, kind, language, times, days, is_active, "
+                              "delivery, source_language, created_at) VALUES (:i, 1, 'r', 'custom', 'kn', '08:00', "
+                              "'0123456', 1, :d, 'en', :now)"), {"i": i, "d": d, "now": datetime(2026, 12, 1)})
+    upgrade_database(engine)
+    with engine.connect() as conn:
+        got = [r[0] for r in conn.execute(text("SELECT delivery FROM voice_reminders ORDER BY id"))]
+    assert got == ["voice", "voice", "voice", "text"]

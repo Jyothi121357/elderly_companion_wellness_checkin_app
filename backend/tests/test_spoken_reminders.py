@@ -15,7 +15,7 @@ from tests.conftest import login
 def test_reminder_api_and_test_on_elder_device(client, family, elder):
     url = f"/elders/{elder['id']}/voice/reminders"
     e = login(client, "9876500002")
-    assert client.post(url, headers=e["headers"], json={"label": "X", "times": ["08:00"]}).status_code == 403
+    assert client.post(url, headers=e["headers"], json={"label": "X", "kind": "checkin", "times": ["08:00"]}).status_code == 403
     assert client.post(url, headers=family["headers"],
                        json={"label": "X", "kind": "custom", "times": ["08:00"]}).status_code == 422  # no message
     assert client.post(url, headers=family["headers"],
@@ -214,13 +214,13 @@ def test_custom_message_delivery_and_recording(client, family, elder):
     url = f"/elders/{elder['id']}/voice/reminders"
     r = client.post(url, headers=family["headers"], json={
         "label": "Water", "kind": "custom", "message": "  Amma, please drink water  ", "times": ["15:00"]}).json()
-    assert r["delivery"] == "both" and r["preview"] == "Amma, please drink water" and r["has_recording"] is False
+    assert r["delivery"] == "voice" and r["preview"] == "Amma, please drink water" and r["has_recording"] is False
     assert client.post(url, headers=family["headers"], json={
         "label": "X", "kind": "custom", "times": ["15:00"], "delivery": "loud"}).status_code == 422
 
     # A recorded message needs no typed text
     rec = client.post(url, headers=family["headers"], json={
-        "label": "From Ravi", "kind": "custom", "times": ["18:00"], "delivery": "recording"}).json()
+        "label": "From Ravi", "kind": "custom", "times": ["18:00"], "with_recording": True}).json()
     assert rec["preview"] == "From Ravi"
     rurl = f"{url}/{rec['id']}/recording"
     audio = b"\x1aE\xdf\xa3" + b"0" * 2000  # looks like a small webm file
@@ -240,11 +240,11 @@ def test_custom_message_delivery_and_recording(client, family, elder):
     # The elder's screen is told to play the recording
     client.post(f"{url}/{rec['id']}/test", headers=family["headers"])
     due = client.get(f"/elders/{elder['id']}/voice/due", headers=e["headers"]).json()[0]
-    assert due["delivery"] == "recording" and due["has_recording"] is True and due["reminder_id"] == rec["id"]
+    assert due["delivery"] == "voice" and due["has_recording"] is True and due["reminder_id"] == rec["id"]
 
-    # Removing the recording goes back to text + spoken, using the label as the message
+    # Removing the recording: the voice assistant reads the label instead
     after = client.delete(rurl, headers=family["headers"]).json()
-    assert after["has_recording"] is False and after["delivery"] == "both" and after["preview"] == "From Ravi"
+    assert after["has_recording"] is False and after["delivery"] == "voice" and after["preview"] == "From Ravi"
     assert client.get(rurl, headers=family["headers"]).status_code == 404
 
     # Change how it's delivered
@@ -273,3 +273,95 @@ def test_once_and_repeat_switch(client, family, elder):
     assert r["once_date"] == "2026-12-15"
     back = client.patch(f"{url}/{r['id']}", headers=family["headers"], json={"repeat": True, "days": [0, 3]}).json()
     assert back["once_date"] is None and back["days"] == [0, 3]
+
+
+# ---------- Two options and translation ----------
+def test_only_voice_or_text(client, family, elder):
+    url = f"/elders/{elder['id']}/voice/reminders"
+    base = {"label": "Water", "message": "Drink water", "times": ["10:00"]}
+    for old in ("both", "speak", "recording"):
+        assert client.post(url, headers=family["headers"], json={**base, "delivery": old}).status_code == 422
+    assert client.post(url, headers=family["headers"], json={**base, "delivery": "text"}).json()["delivery"] == "text"
+
+
+def test_message_is_translated_for_the_elder(client, family, elder, fake_translation):
+    url = f"/elders/{elder['id']}/voice/reminders"
+    # The family checks a translation first...
+    t = client.post(f"/elders/{elder['id']}/voice/translate", headers=family["headers"],
+                    json={"text": "Please take your BP tablet now", "source": "en", "target": "kn"}).json()
+    assert t == {"text": "[kn] Please take your BP tablet now", "provider": "mymemory"}
+    # ...corrects it, and saves: the elder gets exactly the checked words
+    r = client.post(url, headers=family["headers"], json={
+        "label": "BP tablet", "message": "Please take your BP tablet now", "source_language": "en",
+        "language": "kn", "translated": "ದಯವಿಟ್ಟು ಈಗ ನಿಮ್ಮ ಬಿಪಿ ಮಾತ್ರೆ ತೆಗೆದುಕೊಳ್ಳಿ", "times": ["07:45"]}).json()
+    assert r["preview"] == "ದಯವಿಟ್ಟು ಈಗ ನಿಮ್ಮ ಬಿಪಿ ಮಾತ್ರೆ ತೆಗೆದುಕೊಳ್ಳಿ" and r["message"] == "Please take your BP tablet now"
+
+    # Saved without checking: translated automatically
+    auto = client.post(url, headers=family["headers"], json={
+        "label": "Walk", "message": "Time for your walk", "language": "hi", "times": ["17:00"]}).json()
+    assert auto["preview"] == "[hi] Time for your walk"
+    # Changing the language translates again
+    upd = client.patch(f"{url}/{auto['id']}", headers=family["headers"], json={"language": "fr"}).json()
+    assert upd["preview"] == "[fr] Time for your walk"
+    # The elder's screen gets the translated words
+    client.post(f"{url}/{r['id']}/test", headers=family["headers"])
+    e = login(client, "9876500002")
+    due = client.get(f"/elders/{elder['id']}/voice/due", headers=e["headers"]).json()[0]
+    assert due["message"] == "ದಯವಿಟ್ಟು ಈಗ ನಿಮ್ಮ ಬಿಪಿ ಮಾತ್ರೆ ತೆಗೆದುಕೊಳ್ಳಿ" and due["language"] == "kn" and due["done_word"] == "ಆಯಿತು"
+
+
+def test_translation_failure_keeps_the_original(client, family, elder, monkeypatch):
+    from app.services import translate as tr
+
+    def broken(text, source, target):
+        raise tr.TranslationError("MyMemory: quota reached")
+    monkeypatch.setattr(tr, "_mymemory", broken)
+    res = client.post(f"/elders/{elder['id']}/voice/translate", headers=family["headers"],
+                      json={"text": "Hello", "source": "en", "target": "ta"})
+    assert res.status_code == 502 and "type the translation yourself" in res.json()["detail"]
+    r = client.post(f"/elders/{elder['id']}/voice/reminders", headers=family["headers"], json={
+        "label": "Hi", "message": "Hello Amma", "language": "ta", "times": ["09:00"]}).json()
+    assert r["preview"] == "Hello Amma"  # still delivered, in the original words
+
+
+def test_bhashini_for_indian_languages_mymemory_for_foreign(monkeypatch, fake_translation):
+    from app.config import get_settings
+    from app.services.translate import translate
+    assert translate("Hi", "en", "kn").provider == "mymemory"  # no Bhashini key yet
+    monkeypatch.setattr(get_settings(), "bhashini_inference_api_key", "test-key")
+    assert translate("Hi", "en", "kn").text == "[bhashini-kn] Hi"
+    assert translate("Hi", "en", "fr").provider == "mymemory"  # foreign language
+    assert translate("Hi", "kn", "kn").provider == "same language"
+
+
+def test_bhashini_error_falls_back_to_mymemory(monkeypatch, fake_translation):
+    from app.config import get_settings
+    from app.services import translate as tr
+    monkeypatch.setattr(get_settings(), "bhashini_inference_api_key", "test-key")
+
+    def down(*a):
+        raise tr.TranslationError("Bhashini: HTTP 503")
+    monkeypatch.setattr(tr, "_bhashini", down)
+    assert tr.translate("Hi", "en", "te").text == "[te] Hi"
+
+
+def test_mymemory_request_and_long_messages(monkeypatch):
+    """The real MyMemory function, with the internet replaced by a fake server."""
+    import httpx
+    from app.config import get_settings
+    from app.services import translate as tr
+    seen = []
+
+    def handler(request):
+        seen.append(dict(request.url.params))
+        return httpx.Response(200, json={"responseStatus": 200,
+                                         "responseData": {"translatedText": "T" + str(len(seen))}})
+    real_client = httpx.Client
+    monkeypatch.setattr(tr.httpx, "Client", lambda **kw: real_client(transport=httpx.MockTransport(handler)))
+    monkeypatch.setattr(get_settings(), "translate_contact_email", "family@example.com")
+    from tests.conftest import REAL_MYMEMORY as real
+    long = "This is one sentence. " * 40  # about 880 characters
+    out = real(long, "en", "kn")
+    assert len(seen) >= 2 and out == " ".join(f"T{i}" for i in range(1, len(seen) + 1))
+    assert all(p["langpair"] == "en|kn" and p["de"] == "family@example.com" for p in seen)
+    assert all(len(p["q"].encode()) <= 500 for p in seen)

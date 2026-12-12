@@ -53,6 +53,13 @@ def _add_missing_enum_values(conn, engine: Engine) -> None:
                     logger.warning("Database upgrade: added '%s' to %s", value, col_type.name)
 
 
+# Small data fixes when the meaning of a value changes. Each is safe to run again.
+DATA_FIXES = [
+    # Reminders went from four delivery choices to two: voice or text.
+    "UPDATE voice_reminders SET delivery = 'voice' WHERE delivery IN ('both', 'speak', 'recording')",
+]
+
+
 def upgrade_database(engine: Engine) -> list[str]:
     """Create missing tables, then add missing columns. Returns what was added."""
     Base.metadata.create_all(bind=engine)
@@ -75,4 +82,6 @@ def upgrade_database(engine: Engine) -> list[str]:
                 conn.execute(text(sql))
                 added.append(f"{table.name}.{column.name}")
                 logger.warning("Database upgrade: added column %s.%s", table.name, column.name)
+        for sql in DATA_FIXES:
+            conn.execute(text(sql))
     return added

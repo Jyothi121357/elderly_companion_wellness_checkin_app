@@ -22,6 +22,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
+from app.languages import LANGUAGES as VOICE_LANGUAGES
 from app.models import (Alert, AlertType, CheckIn, CheckInMethod, Elder, Medicine, VoiceCall,
                         VoiceReminder, utcnow)
 from app.services import notifications as n
@@ -31,11 +32,7 @@ from app.services.medicines import mark_dose_taken
 
 logger = logging.getLogger("voice")
 
-VOICE_LANGUAGES = {"en": "English", "hi": "Hindi", "kn": "Kannada", "ta": "Tamil", "te": "Telugu"}
 WAITING = ("pending", "spoken")  # said (or about to be said) but Done not tapped yet
-
-# Word on the big button, so the message can say "tap the green Done button" in each language
-DONE_WORD = {"en": "Done", "hi": "हो गया", "kn": "ಆಯಿತು", "ta": "முடிந்தது", "te": "అయింది"}
 
 # Ready-made messages. NOTE: have a native speaker check these before real elders hear them.
 TEMPLATES = {
@@ -65,9 +62,9 @@ def _due_medicines(db: Session, elder: Elder, at: time | None) -> list[Medicine]
 
 
 def build_message(db: Session, reminder: VoiceReminder, elder: Elder, at: time | None) -> str:
-    lang = reminder.language if reminder.language in VOICE_LANGUAGES else "en"
+    lang = reminder.language if reminder.language in TEMPLATES["checkin"] else "en"  # ready-made texts: 5 languages
     if reminder.kind == "custom":
-        return reminder.message or reminder.label
+        return reminder.translated or reminder.message or reminder.label
     if reminder.kind == "medicine":
         due = _due_medicines(db, elder, at) or db.scalars(select(Medicine).where(
             Medicine.elder_id == elder.id, Medicine.is_active.is_(True))).all()

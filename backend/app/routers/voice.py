@@ -1,5 +1,6 @@
 """Voice reminders: the family types or records a message; the elder's phone/tablet gives it to them at the set
 time (text, spoken aloud, or the recorded voice) with a big Done button."""
+import logging
 from datetime import timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
@@ -7,13 +8,18 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.database import get_db
+from app.languages import DONE_WORD
 from app.models import User, VoiceCall, VoiceReminder, utcnow
-from app.schemas import (MAX_RECORDING_BYTES, VoiceCallOut, VoicePromptOut, VoiceReminderIn, VoiceReminderOut,
+from app.schemas import (MAX_RECORDING_BYTES, TranslateIn, TranslateOut, VoiceCallOut, VoicePromptOut,
+                         VoiceReminderIn, VoiceReminderOut,
                          VoiceReminderUpdate, times_to_str)
 from app.security import get_current_user, get_elder_or_404, require_family
 from app.services.escalation import elder_local_now
-from app.services.voice import (DONE_WORD, WAITING, build_message, create_prompt, due_prompts, mark_done,
+from app.services.translate import TranslationError, translate
+from app.services.voice import (WAITING, build_message, create_prompt, due_prompts, mark_done,
                                 mark_spoken)
+
+logger = logging.getLogger("voice")
 
 router = APIRouter(prefix="/elders/{elder_id}/voice", tags=["voice reminders"])
 
@@ -24,6 +30,16 @@ def to_out(db: Session, reminder: VoiceReminder) -> VoiceReminderOut:
     first = reminder.time_list()[0] if reminder.time_list() else None
     out.preview = build_message(db, reminder, reminder.elder, first)
     return out
+
+
+def _auto_translate(r: VoiceReminder) -> None:
+    """Translate the typed message into the elder's language if the family didn't (keeps the original on failure)."""
+    if not r.message or r.source_language == r.language:
+        return
+    try:
+        r.translated = translate(r.message, r.source_language, r.language).text
+    except TranslationError as exc:
+        logger.warning("Reminder %s not translated: %s", r.id, exc)
 
 
 def _get(db: Session, elder_id: int, reminder_id: int) -> VoiceReminder:
@@ -47,8 +63,12 @@ def add_reminder(elder_id: int, body: VoiceReminderIn, user: User = Depends(get_
     require_family(db, user, elder)
     r = VoiceReminder(elder_id=elder.id, label=body.label, kind=body.kind,
                       message=body.message.strip() if body.message else None, language=body.language,
+                      source_language=body.source_language,
+                      translated=(body.translated or "").strip() or None,
                       times=times_to_str(body.times), days="".join(str(d) for d in body.days),
                       delivery=body.delivery, once_date=body.once_date)
+    if r.kind == "custom" and r.message and not r.translated:
+        _auto_translate(r)
     db.add(r)
     db.commit()
     db.refresh(r)
@@ -73,6 +93,11 @@ def update_reminder(elder_id: int, reminder_id: int, body: VoiceReminderUpdate,
             setattr(r, field, value)
     if "message" in changes and changes["message"] is not None:
         r.message = changes["message"].strip() or None
+    if "translated" in changes:
+        r.translated = (changes["translated"] or "").strip() or None
+    elif r.kind == "custom" and ({"message", "language", "source_language"} & changes.keys()):
+        r.translated = None  # the old translation no longer matches
+        _auto_translate(r)
     if r.kind == "custom" and r.delivery != "recording" and not r.message:
         raise HTTPException(status_code=422, detail="Type the message, or choose to record your voice")
     db.commit()
@@ -178,7 +203,7 @@ async def save_recording(elder_id: int, reminder_id: int, request: Request, user
     if len(data) > MAX_RECORDING_BYTES:
         raise HTTPException(status_code=413, detail="The recording is too long. Please keep it under a minute.")
     r.audio, r.audio_type = data, kind
-    r.delivery = "recording"
+    r.delivery = "voice"  # a recording is heard, so it's a voice reminder
     db.commit()
     db.refresh(r)
     return to_out(db, r)
@@ -202,10 +227,22 @@ def delete_recording(elder_id: int, reminder_id: int, user: User = Depends(get_c
     require_family(db, user, elder)
     r = _get(db, elder.id, reminder_id)
     r.audio, r.audio_type = None, None
-    if r.delivery == "recording":
-        r.delivery = "both"
     if r.kind == "custom" and not r.message:
         r.message = r.label  # something to show and say instead
     db.commit()
     db.refresh(r)
     return to_out(db, r)
+
+
+# ---------- Translation ----------
+@router.post("/translate", response_model=TranslateOut)
+def translate_message(elder_id: int, body: TranslateIn, user: User = Depends(get_current_user),
+                      db: Session = Depends(get_db)):
+    """Translate a message into the elder's language, so the family can check it before saving."""
+    elder = get_elder_or_404(db, user, elder_id)
+    require_family(db, user, elder)
+    try:
+        t = translate(body.text, body.source, body.target)
+    except TranslationError as exc:
+        raise HTTPException(status_code=502, detail=f"{exc} You can type the translation yourself.") from exc
+    return TranslateOut(text=t.text, provider=t.provider)

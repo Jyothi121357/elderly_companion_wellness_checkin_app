@@ -641,9 +641,12 @@ function watchForFalls(elderId) {
 const THANKS = { en: "Thank you", hi: "धन्यवाद", kn: "ಧನ್ಯವಾದಗಳು", ta: "நன்றி", te: "ధన్యవాదాలు" };
 const voice = { on: false, wakeLock: null, shownId: null, overlay: null, audio: null };
 
+function speechLang(lang) { return INDIAN_LANGS.has(lang) ? `${lang}-IN` : lang; }
+
 function voiceFor(lang) {
   const voices = window.speechSynthesis ? speechSynthesis.getVoices() : [];
-  return voices.find(v => v.lang.toLowerCase() === `${lang}-in`) || voices.find(v => v.lang.toLowerCase().startsWith(lang));
+  const want = speechLang(lang).toLowerCase(), base = lang.split("-")[0].toLowerCase();
+  return voices.find(v => v.lang.toLowerCase() === want) || voices.find(v => v.lang.toLowerCase().startsWith(base));
 }
 
 // Says the text, `times` times with a short pause between. Resolves when finished (or if speech isn't available).
@@ -656,7 +659,7 @@ function say(text, lang, times = 1) {
     setTimeout(() => resolve(false), (text.length * 150 + 3000) * times);
     const once = () => {
       const u = new SpeechSynthesisUtterance(text);
-      u.lang = `${lang}-IN`;
+      u.lang = speechLang(lang);
       const v = voiceFor(lang);
       if (v) u.voice = v;
       u.rate = 0.9;  // a little slower, easier to follow
@@ -764,20 +767,21 @@ function playRecording(url, times = 1) {
 
 async function showSpoken(elderId, p) {
   voice.shownId = p.id;
-  const delivery = p.delivery === "recording" && !p.has_recording ? "both" : p.delivery;
-  const showText = delivery !== "speak" || p.kind !== "custom";
+  // Text: shown with a ring. Voice: the family's recording if there is one, otherwise the whole message read aloud.
+  const delivery = p.delivery === "text" ? "text" : p.has_recording ? "recording" : "speak";
+  const showText = true;
   const ov = document.createElement("div");
   ov.className = "overlay spoken";
   ov.setAttribute("role", "alertdialog");
   ov.setAttribute("aria-labelledby", "spokenTitle");
   ov.lang = p.language;
   const again = delivery === "recording" ? "🎙️ Play again" : delivery === "text" ? "" : "🔊 Say it again";
-  // A name made from the message itself would just repeat it: show "Reminder" instead
-  const title = p.message.startsWith(p.label.replace(/…$/, "")) ? "Reminder" : p.label;
+  // The family's own messages: no title (it's made from what they typed, often in another language)
+  const title = p.kind === "custom" ? "" : p.label;
   ov.innerHTML = `
-    <p class="spoken-label">${p.attempt === 2 ? "🔁 " : "🔔 "}${esc(title)}${p.attempt === 0 ? " (test)" : ""}</p>
+    <p class="spoken-label">${p.attempt === 2 ? "🔁" : "🔔"} ${esc(title)}${p.attempt === 0 ? " (test)" : ""}</p>
     ${delivery === "recording" ? `<p class="spoken-icon" aria-hidden="true">🎙️</p>` : ""}
-    ${delivery === "speak" && !showText ? `<p class="spoken-icon" aria-hidden="true">🔊</p>` : ""}
+    ${delivery === "speak" ? `<p class="spoken-icon small" aria-hidden="true">🔊</p>` : ""}
     <h1 id="spokenTitle" class="spoken-msg ${showText ? "" : "sr-only"}">${esc(p.message)}</h1>
     <button class="spoken-done" id="spokenDone">✓ ${esc(p.done_word)}${p.language === "en" ? "" : `<small>Done</small>`}</button>
     ${again ? `<button class="btn ghost" id="spokenAgain">${again}</button>` : ""}`;
@@ -1003,7 +1007,9 @@ function renderWeek(s, checkins) {
     cells.push(`<div class="day ${c ? "" : "miss"} ${i === 0 ? "today" : ""}" title="${label}: ${desc}" aria-label="${label}: ${desc}">
       <div class="d">${label}</div><div class="m">${icon}</div><div class="t">${c ? timeOf(c.created_at) : "-"}</div></div>`);
   }
-  document.getElementById("week").innerHTML = cells.join("");
+  const weekEl = document.getElementById("week");
+  if (!weekEl) return;  // they moved to another page before this loaded
+  weekEl.innerHTML = cells.join("");
 }
 
 // ---------- Alert cards (dashboard + notifications page) ----------
@@ -1050,6 +1056,7 @@ function wireAlertActions(box, onChange) {
 
 function renderAlerts(elder, alerts) {
   const box = document.getElementById("alerts");
+  if (!box) return;  // they moved to another page
   const active = alerts.filter(a => a.status !== "resolved");
   const past = alerts.filter(a => a.status === "resolved").slice(0, 3);
   if (!alerts.length) { box.innerHTML = `<div class="panel empty">No alerts yet. When something needs your attention, it shows up here.</div>`; return; }
@@ -1094,7 +1101,9 @@ async function renderElderMeds(elderId) {
 }
 
 function renderDoses(doses) {
-  document.getElementById("doses").innerHTML = doses.length
+  const dosesEl = document.getElementById("doses");
+  if (!dosesEl) return;
+  dosesEl.innerHTML = doses.length
     ? `<ul class="dose-list">${doses.map(d => doseRow(d, false)).join("")}</ul>`
     : `<p class="empty">No medicines added yet. <a href="#/medicines" class="link">Add medicines</a></p>`;
 }
@@ -1115,6 +1124,7 @@ function stockText(m) {
 
 async function renderMedicines(elder, formOpen = false) {
   const box = document.getElementById("medicines");
+  if (!box) return;  // they moved to another page
   let meds;
   try { meds = await api(`/elders/${elder.id}/medicines`); } catch (err) { toast(err.message, true); return; }
   box.innerHTML = `
@@ -1193,6 +1203,7 @@ async function renderMedicines(elder, formOpen = false) {
 // ---------- Dashboard side: short people summary ----------
 function renderPeopleSummary(elder) {
   const box = document.getElementById("peopleSummary");
+  if (!box) return;  // they moved to another page
   box.innerHTML = `
     <p><b>Check-in by:</b> ${fmtDeadline(elder.checkin_deadline)}</p>
     ${elder.contacts.length ? `<ol class="mini-contacts">${elder.contacts.map(c => `
@@ -1229,6 +1240,7 @@ async function renderPeoplePage() {
 
 function renderElderDetails(elder) {
   const box = document.getElementById("elderDetails");
+  if (!box) return;  // they moved to another page
   const opt = (v, label, cur) => `<option value="${v}" ${v === cur ? "selected" : ""}>${label}</option>`;
   box.innerHTML = `
     <form id="detailsForm">
@@ -1292,6 +1304,7 @@ function readCaregiver(prefix) {
 
 async function renderCaregivers(elder) {
   const box = document.getElementById("caregivers");
+  if (!box) return;  // they moved to another page
   box.innerHTML = `
     ${elder.contacts.length ? elder.contacts.map(c => `
       <div class="med">
@@ -1331,7 +1344,13 @@ async function renderCaregivers(elder) {
 }
 
 // ---------- Voice reminders page ----------
-const VOICE_LANGS = { en: "English", hi: "Hindi", kn: "Kannada", ta: "Tamil", te: "Telugu" };
+// Languages a reminder can be given in (same list as app/languages.py)
+const INDIAN_LANGS = new Set(["en", "hi", "kn", "ta", "te", "ml", "mr", "bn", "gu", "pa", "or", "as", "ur", "ne", "kok"]);
+const REMINDER_LANGS = { en: "English", hi: "Hindi", kn: "Kannada", ta: "Tamil", te: "Telugu", ml: "Malayalam", mr: "Marathi",
+  bn: "Bengali", gu: "Gujarati", pa: "Punjabi", or: "Odia", as: "Assamese", ur: "Urdu", ne: "Nepali", kok: "Konkani",
+  ar: "Arabic", fr: "French", de: "German", es: "Spanish", pt: "Portuguese", it: "Italian", ru: "Russian",
+  ja: "Japanese", "zh-CN": "Chinese (Simplified)", ms: "Malay" };
+const VOICE_LANGS = REMINDER_LANGS;
 const VOICE_KINDS = { custom: "My own message", checkin: "Daily check-in", medicine: "Medicine reminder" };
 const DAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const CALL_STATUS = { pending: "Waiting for their screen", spoken: "Said aloud, waiting for Done", done: "✓ Done tapped",
@@ -1348,12 +1367,9 @@ function daysText(days) {
 }
 
 const DELIVERY = {
-  both: { icon: "📝🔊", name: "Text and spoken", hint: "Shown in big text and read aloud" },
-  speak: { icon: "🔊", name: "Spoken aloud", hint: "Read aloud by the phone" },
-  text: { icon: "📝", name: "Text on screen", hint: "Big text with a chime, no speaking" },
-  recording: { icon: "🎙️", name: "My recorded voice", hint: "Your own voice, played on their phone" },
+  voice: { icon: "🔊", name: "Voice", hint: "The whole message is read aloud" },
+  text: { icon: "📝", name: "Text", hint: "The whole message is shown in big letters, with a ring" },
 };
-const DELIVERY_ORDER = ["both", "speak", "text", "recording"];
 const MAX_RECORD_SECONDS = 60;
 const recordingCache = new Map();  // reminder id -> blob URL
 
@@ -1377,12 +1393,18 @@ function whenText(r) {
   return `${times}, ${daysText(r.days)}`;
 }
 
+const langOptions = (selected) => `
+  <optgroup label="Indian languages">${Object.entries(REMINDER_LANGS).filter(([k]) => INDIAN_LANGS.has(k))
+    .map(([k, v]) => `<option value="${k}" ${k === selected ? "selected" : ""}>${v}</option>`).join("")}</optgroup>
+  <optgroup label="Other languages">${Object.entries(REMINDER_LANGS).filter(([k]) => !INDIAN_LANGS.has(k))
+    .map(([k, v]) => `<option value="${k}" ${k === selected ? "selected" : ""}>${v}</option>`).join("")}</optgroup>`;
+
 async function renderVoicePage() {
   const elder = await famPage("voice", e => `
     <div class="page">
       <h1>Reminders for ${esc(e.name)}</h1>
-      <p class="muted">Type or record anything you want ${esc(e.name)} reminded about. At the time you choose, their phone or tablet
-        shows it, says it aloud or plays your voice, with a big green Done button. If they don't tap it, it's repeated after 10 minutes, then the first caregiver is told.</p>
+      <p class="muted">Type or record what ${esc(e.name)} should be reminded about. At the time you choose, their phone reads the whole message aloud
+        or shows it in big letters, in ${esc(e.name)}'s language, with a big green Done button. If they don't tap it, it's repeated after 10 minutes, then the first caregiver is told.</p>
       <div class="tip">📱 <b>On ${esc(e.name)}'s phone:</b> log in as ${esc(e.name)}, tap <b>“Turn on spoken reminders”</b> once and allow notifications.
         Reminders come up while that screen is open; when the phone is locked, a notification wakes it and opens the app when tapped.</div>
       <div class="panel" id="voiceList"></div>
@@ -1393,64 +1415,67 @@ async function renderVoicePage() {
 
 async function renderVoiceReminders(elder) {
   const box = document.getElementById("voiceList");
+  if (!box) return;  // they moved to another page
   let reminders;
   try { reminders = await api(`/elders/${elder.id}/voice/reminders`); } catch (err) { toast(err.message, true); return; }
-  const defLang = VOICE_LANGS[elder.language] ? elder.language : "en";
+  const defLang = REMINDER_LANGS[elder.language] ? elder.language : "en";
   const today = new Date().toISOString().slice(0, 10);
-  const deliveryOptions = (r) => DELIVERY_ORDER
-    .filter(k => k !== "recording" || r.has_recording)
-    .map(k => `<option value="${k}" ${k === r.delivery ? "selected" : ""}>${DELIVERY[k].icon} ${DELIVERY[k].name}</option>`).join("");
+  const name = esc(elder.name);
+  const deliveryOf = r => (r.delivery === "text" ? "text" : "voice");
   box.innerHTML = `
     ${reminders.length ? reminders.map(r => `
       <div class="med reminder ${r.is_active ? "" : "paused"}">
         <div class="med-top">
-          <div><b>${esc(r.label)}</b> <span class="tag">${VOICE_KINDS[r.kind]}</span>
-            ${r.delivery !== "recording" && r.delivery !== "text" ? `<span class="tag">${VOICE_LANGS[r.language]}</span>` : ""}
+          <div><b>${esc(r.label)}</b>
+            <span class="tag">${DELIVERY[deliveryOf(r)].icon} ${DELIVERY[deliveryOf(r)].name}</span>
+            <span class="tag">${esc(REMINDER_LANGS[r.language] || r.language)}</span>
             <small>${whenText(r)}${r.is_active ? "" : r.once_date ? ", finished" : ", paused"}</small>
-            ${r.delivery === "recording"
-              ? `<p class="preview">🎙️ Your recorded voice${r.kind === "custom" && r.preview !== r.label ? `, with the text “${esc(r.preview)}”` : ""}</p>`
-              : `<p class="preview">${DELIVERY[r.delivery].icon} “${esc(r.preview)}”</p>`}</div>
+            ${r.has_recording && deliveryOf(r) === "voice"
+              ? `<p class="preview">🎙️ Your recorded voice is played${r.preview !== r.label ? ` (text: “${esc(r.preview)}”)` : ""}</p>`
+              : `<p class="preview">“${esc(r.preview)}”</p>`}
+            ${r.kind === "custom" && r.message && r.message !== r.preview ? `<small class="muted">You typed: “${esc(r.message)}”</small>` : ""}
+            ${r.kind !== "custom" ? `<small class="muted">${VOICE_KINDS[r.kind]} (ready-made message)</small>` : ""}</div>
           <button class="link" data-delvoice="${r.id}" aria-label="Remove ${esc(r.label)}">Remove</button>
         </div>
         <div class="voice-actions">
-          <label class="inline-select"><span class="sr-only">How ${esc(elder.name)} gets it</span>
-            <select data-delivery="${r.id}">${deliveryOptions(r)}</select></label>
+          <label class="inline-select"><span class="sr-only">How ${name} gets it</span>
+            <select data-delivery="${r.id}">${Object.entries(DELIVERY).map(([k, d]) =>
+              `<option value="${k}" ${k === deliveryOf(r) ? "selected" : ""}>${d.icon} ${d.name}</option>`).join("")}</select></label>
           <button class="btn ghost small" data-play="${r.id}">▶ Preview</button>
-          <button class="btn ghost small" data-testcall="${r.id}">📱 Send to ${esc(elder.name)}'s phone now</button>
+          <button class="btn ghost small" data-testcall="${r.id}">📱 Send to ${name}'s phone now</button>
           ${r.once_date && !r.is_active ? "" : `<button class="btn ghost small" data-toggle="${r.id}" data-on="${r.is_active}">${r.is_active ? "Pause" : "Turn on"}</button>`}
         </div>
       </div>`).join("") : `<p class="empty">No reminders yet. Add one below.</p>`}
     <details class="add" ${reminders.length ? "" : "open"}><summary>Add a reminder</summary>
       <form id="addVoice" novalidate>
-        <div class="field"><label for="vKind">Type of reminder</label>
-          <select id="vKind">${["custom", "checkin", "medicine"].map(k => `<option value="${k}">${VOICE_KINDS[k]}</option>`).join("")}</select></div>
-
-        <div id="vMsgBox">
-          <div class="field"><label for="vMsg">What should we remind ${esc(elder.name)}?</label>
-            <textarea id="vMsg" rows="3" maxlength="500" placeholder="Amma, please drink a glass of water and take a short walk."></textarea>
-            <small class="muted">Type it in the language ${esc(elder.name)} understands best, or record your voice below.</small></div>
-          <div class="recorder" id="recorder">
-            <button class="btn ghost small" type="button" id="recBtn">🎤 Record your voice instead</button>
-            <span class="rec-time hidden" id="recTime" aria-live="polite"></span>
-            <audio id="recPlayer" controls class="hidden"></audio>
-            <button class="link hidden" type="button" id="recDelete">Remove recording</button>
-          </div>
+        <div class="field"><label for="vMsg">What should we remind ${name}?</label>
+          <textarea id="vMsg" rows="3" maxlength="500" placeholder="Please take your BP tablet after breakfast."></textarea></div>
+        <div class="recorder" id="recorder">
+          <button class="btn ghost small" type="button" id="recBtn">🎤 Or record your voice</button>
+          <span class="rec-time hidden" id="recTime" aria-live="polite"></span>
+          <audio id="recPlayer" controls class="hidden"></audio>
+          <button class="link hidden" type="button" id="recDelete">Remove recording</button>
         </div>
-
-        <fieldset class="delivery"><legend>How should ${esc(elder.name)} get it?</legend>
-          ${DELIVERY_ORDER.map(k => `
-            <label class="delivery-pick ${k === "recording" ? "needs-rec" : ""}">
-              <input type="radio" name="vDelivery" value="${k}" ${k === "both" ? "checked" : ""} ${k === "recording" ? "disabled" : ""}>
-              <span class="d-icon" aria-hidden="true">${DELIVERY[k].icon}</span>
-              <span><b>${DELIVERY[k].name}</b><small>${k === "recording" ? "Record your voice above first" : DELIVERY[k].hint}</small></span>
-            </label>`).join("")}
-        </fieldset>
 
         <div class="row">
-          <div class="field"><label for="vLang">Spoken language</label>
-            <select id="vLang">${Object.entries(VOICE_LANGS).map(([k, v]) => `<option value="${k}" ${k === defLang ? "selected" : ""}>${v}</option>`).join("")}</select></div>
-          <div class="field"><label for="vLabel">Short name for this list (optional)</label><input id="vLabel" maxlength="100" placeholder="Water and walk"></div>
+          <div class="field"><label for="vSrc">I'm typing in</label><select id="vSrc">${langOptions("en")}</select></div>
+          <div class="field"><label for="vLang">${name}'s language</label><select id="vLang">${langOptions(defLang)}</select></div>
         </div>
+        <div class="translate-box hidden" id="vTransBox">
+          <div class="voice-actions"><button class="btn ghost small" type="button" id="vTranslate">🌐 Translate</button>
+            <span class="muted" id="vTransNote"></span></div>
+          <div class="field hidden" id="vTransField"><label for="vTrans">What ${name} will get. Check it, and correct it if needed.</label>
+            <textarea id="vTrans" rows="3" maxlength="1500"></textarea></div>
+        </div>
+
+        <fieldset class="delivery two"><legend>How should ${name} get it?</legend>
+          ${Object.entries(DELIVERY).map(([k, d]) => `
+            <label class="delivery-pick">
+              <input type="radio" name="vDelivery" value="${k}" ${k === "voice" ? "checked" : ""}>
+              <span class="d-icon" aria-hidden="true">${d.icon}</span>
+              <span><b>${d.name}</b><small id="hint-${k}">${d.hint}</small></span>
+            </label>`).join("")}
+        </fieldset>
 
         <fieldset class="when"><legend>When?</legend>
           <label class="day-pick"><input type="radio" name="vWhen" value="repeat" checked> Repeat</label>
@@ -1464,7 +1489,6 @@ async function renderVoiceReminders(elder) {
         <fieldset class="days" id="vDays"><legend>Days</legend>
           ${DAY_NAMES.map((d, i) => `<label class="day-pick"><input type="checkbox" value="${i}" checked> ${d}</label>`).join("")}</fieldset>
 
-        <p class="muted small-note">The ready-made Kannada, Hindi, Tamil and Telugu check-in and medicine messages should be checked by a native speaker before real use.</p>
         <div class="voice-actions">
           <button class="btn ghost small" type="button" id="vPreview">▶ Preview</button>
           <button class="btn small" type="submit" id="vSave">Save reminder</button>
@@ -1474,18 +1498,46 @@ async function renderVoiceReminders(elder) {
 
   const reload = () => { renderVoiceReminders(elder); renderVoiceCalls(elder); };
   const form = document.getElementById("addVoice");
-  const radios = [...form.querySelectorAll("input[name=vDelivery]")];
-  const recRadio = radios.find(r => r.value === "recording");
-  const chosen = () => radios.find(r => r.checked).value;
-  const setDelivery = v => radios.forEach(r => { r.checked = r.value === v; });
+  const chosen = () => form.querySelector("input[name=vDelivery]:checked").value;
+  const msgBox = document.getElementById("vMsg"), transBox = document.getElementById("vTransBox");
+  const transField = document.getElementById("vTransField"), trans = document.getElementById("vTrans");
+  const transNote = document.getElementById("vTransNote"), transBtn = document.getElementById("vTranslate");
+  let translatedFor = null;  // the message + languages the current translation belongs to
 
-  // Kind: the ready-made check-in / medicine messages don't need a typed message or recording
-  document.getElementById("vKind").addEventListener("change", e => {
-    const custom = e.target.value === "custom";
-    document.getElementById("vMsgBox").classList.toggle("hidden", !custom);
-    if (!custom && chosen() === "recording") setDelivery("both");
-    recRadio.closest("label").classList.toggle("hidden", !custom);
-  });
+  const needsTranslation = () => val("vSrc") !== val("vLang");
+  const updateTranslateUi = () => {
+    transBox.classList.toggle("hidden", !needsTranslation());
+    transBtn.textContent = `🌐 Translate to ${REMINDER_LANGS[val("vLang")]}`;
+    const key = `${msgBox.value.trim()}|${val("vSrc")}|${val("vLang")}`;
+    if (translatedFor && translatedFor !== key) {  // the message or languages changed: translation is out of date
+      translatedFor = null; trans.value = ""; transField.classList.add("hidden");
+      transNote.textContent = "Translate again after changing the message.";
+    }
+  };
+  ["vSrc", "vLang"].forEach(id => document.getElementById(id).addEventListener("change", updateTranslateUi));
+  msgBox.addEventListener("input", updateTranslateUi);
+  updateTranslateUi();
+
+  async function doTranslate() {
+    const text = msgBox.value.trim();
+    if (!text) { toast("Type the message first.", true); return false; }
+    transBtn.disabled = true; transNote.textContent = "Translating…";
+    try {
+      const t = await api(`/elders/${elder.id}/voice/translate`, { method: "POST",
+        body: { text, source: val("vSrc"), target: val("vLang") } });
+      trans.value = t.text; transField.classList.remove("hidden");
+      translatedFor = `${text}|${val("vSrc")}|${val("vLang")}`;
+      transNote.textContent = t.provider === "bhashini" ? "Translated by Bhashini" : "Translated by MyMemory";
+      return true;
+    } catch (err) {
+      transNote.textContent = "";
+      transField.classList.remove("hidden");
+      toast(err.message, true);
+      return false;
+    } finally { transBtn.disabled = false; }
+  }
+  transBtn.addEventListener("click", doTranslate);
+
   // Repeat or just once
   form.querySelectorAll("input[name=vWhen]").forEach(r => r.addEventListener("change", () => {
     const once = form.querySelector("input[name=vWhen]:checked").value === "once";
@@ -1497,23 +1549,15 @@ async function renderVoiceReminders(elder) {
   let recorder = null, chunks = [], recBlob = null, timer = null;
   const recBtn = document.getElementById("recBtn"), recTime = document.getElementById("recTime");
   const player = document.getElementById("recPlayer"), recDelete = document.getElementById("recDelete");
-  const showRecording = blob => {
-    recBlob = blob;
-    player.src = URL.createObjectURL(blob);
-    player.classList.remove("hidden"); recDelete.classList.remove("hidden");
-    recBtn.textContent = "🎤 Record again";
-    recRadio.disabled = false;
-    recRadio.closest("label").querySelector("small").textContent = DELIVERY.recording.hint;
-    setDelivery("recording");
+  const textRadio = form.querySelector("input[name=vDelivery][value=text]");
+  const setRecordingUi = has => {
+    player.classList.toggle("hidden", !has); recDelete.classList.toggle("hidden", !has);
+    recBtn.textContent = has ? "🎤 Record again" : "🎤 Or record your voice";
+    document.getElementById("hint-voice").textContent = has ? "Your recording is played" : DELIVERY.voice.hint;
+    textRadio.disabled = has;  // a recording is heard, not read
+    if (has) form.querySelector("input[name=vDelivery][value=voice]").checked = true;
   };
-  recDelete.addEventListener("click", () => {
-    recBlob = null; player.removeAttribute("src");
-    player.classList.add("hidden"); recDelete.classList.add("hidden");
-    recBtn.textContent = "🎤 Record your voice instead";
-    recRadio.disabled = true;
-    recRadio.closest("label").querySelector("small").textContent = "Record your voice above first";
-    if (chosen() === "recording") setDelivery("both");
-  });
+  recDelete.addEventListener("click", () => { recBlob = null; player.removeAttribute("src"); setRecordingUi(false); });
   recBtn.addEventListener("click", async () => {
     if (recorder && recorder.state === "recording") { recorder.stop(); return; }
     if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) return toast("This browser can't record. Try Chrome.", true);
@@ -1527,9 +1571,12 @@ async function renderVoiceReminders(elder) {
     recorder.onstop = () => {
       clearInterval(timer);
       stream.getTracks().forEach(t => t.stop());
-      recBtn.classList.remove("recording");
-      recTime.classList.add("hidden");
-      if (chunks.length) showRecording(new Blob(chunks, { type: (recorder.mimeType || "audio/webm").split(";")[0] }));
+      recBtn.classList.remove("recording"); recTime.classList.add("hidden");
+      if (chunks.length) {
+        recBlob = new Blob(chunks, { type: (recorder.mimeType || "audio/webm").split(";")[0] });
+        player.src = URL.createObjectURL(recBlob);
+        setRecordingUi(true);
+      }
     };
     recorder.start();
     let secs = 0;
@@ -1542,39 +1589,40 @@ async function renderVoiceReminders(elder) {
     }, 1000);
   });
 
-  // ---- Preview: exactly as the parent will get it ----
-  document.getElementById("vPreview").addEventListener("click", () => {
-    const d = chosen(), kind = val("vKind");
-    if (d === "recording" && recBlob) { chime().then(() => player.play()); return; }
-    const text = kind === "custom" ? val("vMsg").trim() : null;
-    if (kind === "custom" && !text) return toast("Type the message first.", true);
-    if (kind !== "custom") return toast("Save it, then press ▶ Preview on the list to hear the ready-made message.");
-    if (d === "text") { chime(); return toast(`${elder.name} will see this in big text, with a chime.`); }
-    chime().then(() => say(text, val("vLang")));
+  // ---- Preview: as the parent will get it ----
+  const finalText = () => (needsTranslation() && trans.value.trim()) || msgBox.value.trim();
+  document.getElementById("vPreview").addEventListener("click", async () => {
+    if (chosen() === "voice" && recBlob) { chime().then(() => player.play()); return; }
+    if (!msgBox.value.trim()) return toast("Type the message first.", true);
+    if (needsTranslation() && !trans.value.trim() && !(await doTranslate())) return;
+    if (chosen() === "text") { chime(); return toast(`${elder.name} will see: “${finalText()}”`); }
+    chime().then(() => say(finalText(), val("vLang")));
   });
 
   // ---- Save ----
   form.addEventListener("submit", async e => {
     e.preventDefault();
-    const kind = val("vKind"), d = chosen();
     const once = form.querySelector("input[name=vWhen]:checked").value === "once";
     const days = [...form.querySelectorAll("#vDays input:checked")].map(i => Number(i.value));
     const times = val("vTimes").split(/[,\s]+/).filter(Boolean).map(t => t.padStart(5, "0"));
-    const message = kind === "custom" ? val("vMsg").trim() : null;
+    const message = msgBox.value.trim();
+    if (!message && !recBlob) return toast("Type the message, or record your voice.", true);
     if (!times.length) return toast("Add at least one time, like 08:00.", true);
     if (!once && !days.length) return toast("Choose at least one day.", true);
     if (once && !val("vDate")) return toast("Choose the date.", true);
-    if (kind === "custom" && !message && !(d === "recording" && recBlob)) return toast("Type the message, or record your voice.", true);
-    const label = val("vLabel").trim() || (kind === "custom"
-      ? (message ? message.slice(0, 40) + (message.length > 40 ? "…" : "") : "Voice message")
-      : VOICE_KINDS[kind]);
+    if (message && needsTranslation() && !trans.value.trim()) {
+      await doTranslate();  // translate now; if it fails, the original words are used
+    }
+    const label = message ? message.slice(0, 40) + (message.length > 40 ? "…" : "") : "Voice message";
     const btn = document.getElementById("vSave");
     btn.disabled = true;
     try {
       const r = await api(`/elders/${elder.id}/voice/reminders`, { method: "POST", body: {
-        label, kind, language: val("vLang"), times, days: once ? [0, 1, 2, 3, 4, 5, 6] : days,
-        once_date: once ? val("vDate") : null, delivery: d, message } });
-      if (d === "recording" && recBlob) {
+        label, kind: "custom", message: message || null, source_language: val("vSrc"), language: val("vLang"),
+        translated: needsTranslation() ? (trans.value.trim() || null) : null,
+        times, days: once ? [0, 1, 2, 3, 4, 5, 6] : days, once_date: once ? val("vDate") : null,
+        delivery: chosen(), with_recording: !!recBlob } });
+      if (recBlob) {
         const res = await fetch(`/elders/${elder.id}/voice/reminders/${r.id}/recording`, {
           method: "PUT", headers: { Authorization: "Bearer " + store.get("token"), "Content-Type": recBlob.type || "audio/webm" }, body: recBlob });
         if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || "Couldn't save the recording.");
@@ -1603,14 +1651,14 @@ async function renderVoiceReminders(elder) {
   }));
   box.querySelectorAll("[data-play]").forEach(b => b.addEventListener("click", async () => {
     const r = reminders.find(x => x.id === Number(b.dataset.play));
-    if (r.delivery === "recording") {
+    if (deliveryOf(r) === "voice" && r.has_recording) {
       try { const a = new Audio(await recordingUrl(elder.id, r.id, true)); await chime(); a.play(); }
       catch (err) { toast(err.message, true); }
       return;
     }
-    if (r.delivery === "text") { chime(); return toast(`${elder.name} will see: “${r.preview}”`); }
+    if (deliveryOf(r) === "text") { chime(); return toast(`${elder.name} will see: “${r.preview}”`); }
     if (!window.speechSynthesis) return toast("This browser can't speak. Try Chrome.", true);
-    if (r.language !== "en" && !voiceFor(r.language)) toast(`This computer may not have a ${VOICE_LANGS[r.language]} voice; phones usually do.`);
+    if (r.language !== "en" && !voiceFor(r.language)) toast(`This computer may not have a ${REMINDER_LANGS[r.language]} voice; phones usually do.`);
     chime().then(() => say(r.preview, r.language));
   }));
   box.querySelectorAll("[data-testcall]").forEach(b => b.addEventListener("click", async () => {
@@ -1626,6 +1674,7 @@ async function renderVoiceReminders(elder) {
 
 async function renderVoiceCalls(elder) {
   const box = document.getElementById("voiceCalls");
+  if (!box) return;  // they moved to another page
   let calls;
   try { calls = await api(`/elders/${elder.id}/voice/calls?days=7`); } catch { return; }
   box.innerHTML = calls.length ? `<ul class="dose-list">${calls.slice(0, 20).map(c => `

@@ -273,8 +273,10 @@ class VoiceReminder(Base):
     label: Mapped[str] = mapped_column(String(100))
     kind: Mapped[str] = mapped_column(String(20), default="checkin")  # checkin | medicine | custom
     message: Mapped[str | None] = mapped_column(Text)  # what the family typed (kind=custom)
-    # How the elder gets it: both (text + spoken) | speak | text | recording (the family's recorded voice)
-    delivery: Mapped[str] = mapped_column(String(12), default="both")
+    source_language: Mapped[str] = mapped_column(String(10), default="en")  # the language it was typed in
+    translated: Mapped[str | None] = mapped_column(Text)  # the message in the elder's language (checked by the family)
+    # How the elder gets it: voice (read aloud fully, or the family's recording) | text (shown, with a ring)
+    delivery: Mapped[str] = mapped_column(String(12), default="voice")
     audio: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)  # the recording, loaded only when played
     audio_type: Mapped[str | None] = mapped_column(String(40))  # e.g. audio/webm
     once_date: Mapped[date | None] = mapped_column(Date)  # set = only on this date (then it switches off)

@@ -1010,3 +1010,8 @@ fieldset.when legend { font-weight: 700; margin-bottom: 0.35rem; }
 .small-note { font-size: 0.9rem; margin: -0.3rem 0 1rem; }
 .inline-select select { width: auto; padding: 0.35rem 0.6rem; font-size: 0.9rem; border-radius: 10px; }
 .spoken-icon { font-size: clamp(3.5rem, 14vw, 5.5rem); line-height: 1; margin: 0; }
+.spoken-icon.small { font-size: clamp(2.2rem, 9vw, 3.2rem); }
+fieldset.delivery.two { grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); }
+.translate-box { background: var(--paper); border-radius: var(--radius); padding: 0.8rem 1rem; margin: -0.4rem 0 1.2rem; }
+.translate-box .field { margin: 0.8rem 0 0; }
+.translate-box .voice-actions { margin-top: 0; align-items: center; }

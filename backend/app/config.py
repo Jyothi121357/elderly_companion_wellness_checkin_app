@@ -36,6 +36,9 @@ class Settings(BaseSettings):
     low_stock_days: int = 5  # warn the family when a medicine will run out within this many days
     voice_retry_minutes: int = 10  # repeat a spoken reminder this long after it was ignored (once)
     push_contact: str = "mailto:support@elder-companion.app"  # shown to phone push services (Web Push)
+    # Translation: Bhashini for Indian languages once approved; MyMemory otherwise (free, no sign-up)
+    bhashini_inference_api_key: str = ""
+    translate_contact_email: str = ""  # given to MyMemory for the larger free limit (defaults to GMAIL_ADDRESS)
     default_timezone: str = "Asia/Kolkata"
 
     # Notifications: "console" logs every message; "live" uses real providers

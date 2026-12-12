@@ -429,15 +429,13 @@ class DoseTake(BaseModel):
 
 # ---------- Voice reminders ----------
 VOICE_KINDS = {"checkin", "medicine", "custom"}
-# How the elder gets a reminder: text + spoken, spoken only, text only, or the family's recorded voice
-VOICE_DELIVERIES = {"both", "speak", "text", "recording"}
+# How the elder gets a reminder: voice (read aloud fully, or the family's recording) or text (shown, with a ring)
+VOICE_DELIVERIES = {"voice", "text"}
 MAX_RECORDING_BYTES = 1_000_000  # about a minute of speech
-VOICE_LANG_CODES = {"en", "hi", "kn", "ta", "te"}
-
-
 def _check_voice_lang(v: str) -> str:
-    if v not in VOICE_LANG_CODES:
-        raise ValueError(f"Voice calls support {sorted(VOICE_LANG_CODES)}")
+    from app.languages import LANGUAGES
+    if v not in LANGUAGES:
+        raise ValueError("That language isn't supported")
     return v
 
 
@@ -459,13 +457,21 @@ def _check_delivery(v: str) -> str:
 
 class VoiceReminderIn(BaseModel):
     label: str = Field(min_length=1, max_length=100)
-    kind: str = "checkin"
-    message: str | None = Field(default=None, max_length=500)
-    language: str = "en"
+    kind: str = "custom"
+    message: str | None = Field(default=None, max_length=500)  # exactly what the family typed
+    source_language: str = "en"  # the language it was typed in
+    translated: str | None = Field(default=None, max_length=1500)  # in the elder's language, checked by the family
+    language: str = "en"  # the elder's language
     times: list[time] = Field(min_length=1, max_length=8)
     days: list[int] = Field(default_factory=lambda: list(range(7)), min_length=1, max_length=7)
-    delivery: str = "both"
+    delivery: str = "voice"
     once_date: date | None = None  # set = only on this date instead of repeating on days
+    with_recording: bool = False  # a voice recording is uploaded right after saving
+
+    @field_validator("source_language")
+    @classmethod
+    def _source(cls, v: str) -> str:
+        return _check_voice_lang(v)
 
     @field_validator("delivery")
     @classmethod
@@ -496,9 +502,9 @@ class VoiceReminderIn(BaseModel):
 
     @model_validator(mode="after")
     def _custom_needs_message(self):
-        # A recorded voice message may have no typed text; it's added right after saving.
-        if self.kind == "custom" and self.delivery != "recording" and not (self.message and self.message.strip()):
-            raise ValueError("Type the message, or choose to record your voice")
+        # A recorded voice message may have no typed text; the recording is uploaded right after saving.
+        if self.kind == "custom" and not self.with_recording and not (self.message and self.message.strip()):
+            raise ValueError("Type the message, or record your voice")
         return self
 
 
@@ -512,6 +518,13 @@ class VoiceReminderUpdate(BaseModel):
     delivery: str | None = None
     once_date: date | None = None
     repeat: bool | None = None  # true = switch from "just once" back to repeating on days
+    source_language: str | None = None
+    translated: str | None = Field(default=None, max_length=1500)
+
+    @field_validator("source_language")
+    @classmethod
+    def _source(cls, v: str | None) -> str | None:
+        return None if v is None else _check_voice_lang(v)
 
     @field_validator("delivery")
     @classmethod
@@ -545,10 +558,13 @@ class VoiceReminderOut(BaseModel):
     times: list[str]
     days: list[int]
     is_active: bool
-    delivery: str = "both"
+    delivery: str = "voice"
     once_date: date | None = None
     has_recording: bool = False
-    preview: str = ""  # the message the elder will get
+    message: str | None = None  # as the family typed it
+    source_language: str = "en"
+    translated: str | None = None
+    preview: str = ""  # the message the elder will get (in their language)
 
     @field_validator("times", mode="before")
     @classmethod
@@ -586,9 +602,25 @@ class VoicePromptOut(BaseModel):
     attempt: int  # 0 = test from the family, 1 = on time, 2 = repeat
     scheduled_time: time | None
     done_word: str  # the word on the Done button, in the elder's language
-    delivery: str = "both"  # both | speak | text | recording
+    delivery: str = "voice"  # voice | text
     reminder_id: int | None = None  # to fetch the recording
     has_recording: bool = False
+
+
+class TranslateIn(BaseModel):
+    text: str = Field(min_length=1, max_length=500)
+    source: str = "en"
+    target: str
+
+    @field_validator("source", "target")
+    @classmethod
+    def _lang(cls, v: str) -> str:
+        return _check_voice_lang(v)
+
+
+class TranslateOut(BaseModel):
+    text: str
+    provider: str  # same language | bhashini | mymemory
 
 
 class PushKeys(BaseModel):

@@ -9,6 +9,7 @@ os.environ["NOTIFY_MODE"] = "console"
 os.environ["GMAIL_ADDRESS"] = ""
 os.environ["GMAIL_APP_PASSWORD"] = ""
 os.environ["FAST2SMS_API_KEY"] = ""
+os.environ["BHASHINI_INFERENCE_API_KEY"] = ""
 os.environ["WEBHOOK_SECRET"] = "test-secret"
 
 import pytest
@@ -78,3 +79,21 @@ def elder(client, family):
     })
     assert res.status_code == 201, res.text
     return res.json()
+
+
+from app.services import translate as _translate  # noqa: E402
+
+REAL_MYMEMORY = _translate._mymemory  # for the one test that checks the real request (against a fake server)
+
+
+@pytest.fixture(autouse=True)
+def fake_translation(monkeypatch):
+    """Never call real translation services in tests: "[kn] text" stands for a Kannada translation."""
+    calls = []
+
+    def fake(text, source, target):
+        calls.append((text, source, target))
+        return f"[{target}] {text}"
+    monkeypatch.setattr("app.services.translate._mymemory", fake)
+    monkeypatch.setattr("app.services.translate._bhashini", lambda text, source, target, key: f"[bhashini-{target}] {text}")
+    return calls
