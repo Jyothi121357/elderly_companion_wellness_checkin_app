@@ -365,3 +365,20 @@ def test_mymemory_request_and_long_messages(monkeypatch):
     assert len(seen) >= 2 and out == " ".join(f"T{i}" for i in range(1, len(seen) + 1))
     assert all(p["langpair"] == "en|kn" and p["de"] == "family@example.com" for p in seen)
     assert all(len(p["q"].encode()) <= 500 for p in seen)
+
+
+def test_times_written_any_common_way(client, family, elder):
+    url = f"/elders/{elder['id']}/voice/reminders"
+    base = {"label": "T", "message": "Hello"}
+    cases = {"6:40pm": ["18:40"], "18:34pm": ["18:34"], "6:40 PM": ["18:40"], "8 am": ["08:00"], "8.30": ["08:30"],
+             "12:15am": ["00:15"], "12 pm": ["12:00"], "21:00": ["21:00"]}
+    for written, expected in cases.items():
+        r = client.post(url, headers=family["headers"], json={**base, "times": [written]})
+        assert r.status_code == 201, (written, r.text)
+        assert r.json()["times"] == expected, written
+    # what an older page sends for "6:40 pm, 7 am"
+    r = client.post(url, headers=family["headers"], json={**base, "times": ["6:40", "pm", "7", "am"]})
+    assert r.json()["times"] == ["07:00", "18:40"]
+    for bad in ("25:00", "abc", "0pm"):
+        r = client.post(url, headers=family["headers"], json={**base, "times": [bad]})
+        assert r.status_code == 422 and "isn't a time" in r.text, bad

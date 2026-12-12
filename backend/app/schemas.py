@@ -439,6 +439,45 @@ def _check_voice_lang(v: str) -> str:
     return v
 
 
+_TIME_RE = re.compile(r"^(\d{1,2})(?:[:.](\d{2}))?(?::\d{2})?(am|pm|a\.m\.|p\.m\.)?$")
+
+
+def _read_times(v):
+    """Accept times written any common way: "18:34", "6:34pm", "6:34 PM", "18:34pm", "8 am", "8.30".
+
+    Runs before the normal time check, so whatever the browser sends is understood.
+    """
+    if v is None:
+        return v
+    items = v.split(",") if isinstance(v, str) else list(v)
+    # An older page splits "6:40 pm" on the space into "6:40" and "pm": put them back together
+    merged = []
+    for item in items:
+        if isinstance(item, str) and item.strip().lower().rstrip(".") in ("am", "pm", "a.m", "p.m") and merged:
+            merged[-1] = f"{merged[-1]}{item.strip()}"
+        else:
+            merged.append(item)
+    items = merged
+    out = []
+    for item in items:
+        if not isinstance(item, str):
+            out.append(item)
+            continue
+        raw = item.strip()
+        m = _TIME_RE.match(raw.lower().replace(" ", ""))
+        if not m:
+            raise ValueError(f'"{raw}" isn\'t a time. Try 8:00 am, 6:30 pm or 18:30')
+        h, minute, ampm = int(m.group(1)), int(m.group(2) or 0), (m.group(3) or "")[:1]
+        if ampm == "p" and h < 12:
+            h += 12
+        elif ampm == "a" and h == 12:
+            h = 0
+        if h > 23 or minute > 59 or (ampm and int(m.group(1)) == 0):
+            raise ValueError(f'"{raw}" isn\'t a time. Try 8:00 am, 6:30 pm or 18:30')
+        out.append(time(h, minute))
+    return out
+
+
 def _clean_voice_times(v: list[time]) -> list[time]:
     return sorted({t.replace(second=0, microsecond=0) for t in v})
 
@@ -495,6 +534,11 @@ class VoiceReminderIn(BaseModel):
     def _times(cls, v: list[time]) -> list[time]:
         return _clean_voice_times(v)
 
+    @field_validator("times", mode="before")
+    @classmethod
+    def _read(cls, v):
+        return _read_times(v)
+
     @field_validator("days")
     @classmethod
     def _days(cls, v: list[int]) -> list[int]:
@@ -540,6 +584,11 @@ class VoiceReminderUpdate(BaseModel):
     @classmethod
     def _times(cls, v: list[time] | None) -> list[time] | None:
         return None if v is None else _clean_voice_times(v)
+
+    @field_validator("times", mode="before")
+    @classmethod
+    def _read(cls, v):
+        return _read_times(v)
 
     @field_validator("days")
     @classmethod

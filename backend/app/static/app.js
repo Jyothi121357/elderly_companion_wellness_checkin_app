@@ -1399,6 +1399,28 @@ const langOptions = (selected) => `
   <optgroup label="Other languages">${Object.entries(REMINDER_LANGS).filter(([k]) => !INDIAN_LANGS.has(k))
     .map(([k, v]) => `<option value="${k}" ${k === selected ? "selected" : ""}>${v}</option>`).join("")}</optgroup>`;
 
+// Reads times written any common way: "18:34", "6:34pm", "6:34 PM", "18:34pm", "8 am", "8.30".
+// Returns ["18:34", ...] (24-hour), or null after telling the person which entry it couldn't read.
+function parseTimes(raw) {
+  const parts = raw.split(",").map(p => p.trim()).filter(Boolean);
+  if (!parts.length) { toast("Add at least one time, like 8:00 am.", true); return null; }
+  const out = [];
+  for (const p of parts) {
+    const m = p.toLowerCase().replace(/\s+/g, "").match(/^(\d{1,2})(?:[:.](\d{2}))?(am|pm|a\.m\.|p\.m\.)?$/);
+    let h = m ? Number(m[1]) : NaN;
+    const min = m && m[2] ? Number(m[2]) : 0, ap = m && m[3] ? m[3][0] : null;
+    if (m && ap === "p" && h < 12) h += 12;  // 6:34pm -> 18:34 (18:34pm stays 18:34)
+    if (m && ap === "a" && h === 12) h = 0;  // 12:15am -> 00:15
+    if (!m || h > 23 || min > 59 || (ap && Number(m[1]) === 0)) {
+      toast(`“${p}” isn't a time I can read. Try 8:00 am, 6:30 pm or 18:30.`, true);
+      document.getElementById("vTimes")?.focus();
+      return null;
+    }
+    out.push(`${String(h).padStart(2, "0")}:${String(min).padStart(2, "0")}`);
+  }
+  return [...new Set(out)];
+}
+
 async function renderVoicePage() {
   const elder = await famPage("voice", e => `
     <div class="page">
@@ -1482,8 +1504,8 @@ async function renderVoiceReminders(elder) {
           <label class="day-pick"><input type="radio" name="vWhen" value="once"> Just once</label>
         </fieldset>
         <div class="row">
-          <div class="field"><label for="vTimes">Time(s)</label><input id="vTimes" placeholder="08:00, 21:00" inputmode="numeric" required>
-            <small class="muted">24-hour, separated by commas</small></div>
+          <div class="field"><label for="vTimes">Time(s)</label><input id="vTimes" placeholder="8:00 am, 9:30 pm" required>
+            <small class="muted" id="vTimesHint">Like 8:00 am, 6:30 pm or 18:30. Separate more than one with commas.</small></div>
           <div class="field hidden" id="vDateField"><label for="vDate">Date</label><input type="date" id="vDate" min="${today}" value="${today}"></div>
         </div>
         <fieldset class="days" id="vDays"><legend>Days</legend>
@@ -1604,10 +1626,10 @@ async function renderVoiceReminders(elder) {
     e.preventDefault();
     const once = form.querySelector("input[name=vWhen]:checked").value === "once";
     const days = [...form.querySelectorAll("#vDays input:checked")].map(i => Number(i.value));
-    const times = val("vTimes").split(/[,\s]+/).filter(Boolean).map(t => t.padStart(5, "0"));
+    const times = parseTimes(val("vTimes"));
+    if (times === null) return;  // parseTimes already explained what's wrong
     const message = msgBox.value.trim();
     if (!message && !recBlob) return toast("Type the message, or record your voice.", true);
-    if (!times.length) return toast("Add at least one time, like 08:00.", true);
     if (!once && !days.length) return toast("Choose at least one day.", true);
     if (once && !val("vDate")) return toast("Choose the date.", true);
     if (message && needsTranslation() && !trans.value.trim()) {
