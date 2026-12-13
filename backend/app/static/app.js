@@ -305,46 +305,50 @@ const PHOTO_SCENES = [
 ];
 const PHOTO_STYLE = "warm realistic photo, soft natural light, cosy Indian home, gentle and dignified, "
   + "no text, no watermark, no logos";
-const PHOTO_EVERY_MS = 60 * 1000;
-const photos = { timer: null, scene: Math.floor(Math.random() * PHOTO_SCENES.length), loading: false };
+// The free service allows one picture at a time per internet address, with a gap of at least 45 seconds,
+// so the next picture is asked for a minute after the last one FINISHED (a bit longer after a failure).
+const PHOTO_GAP_MS = 60 * 1000;
+const PHOTO_RETRY_MS = 90 * 1000;
+const photos = { timer: null, run: 0, scene: Math.floor(Math.random() * PHOTO_SCENES.length) };
 
 function photoUrl(scene) {
   const prompt = encodeURIComponent(`${scene}, ${PHOTO_STYLE}`);
   const seed = Math.floor(Math.random() * 1e9);
-  return `https://image.pollinations.ai/prompt/${prompt}?width=768&height=576&seed=${seed}&nologo=true&model=flux`;
+  return `https://image.pollinations.ai/prompt/${prompt}?width=768&height=576&seed=${seed}&model=flux`;
 }
 
-function nextLoginPhoto() {
+function nextLoginPhoto(run = photos.run) {
   const box = document.getElementById("loginPhotos");
-  if (!box) { clearInterval(photos.timer); photos.timer = null; return; }  // left the login page
-  if (photos.loading || document.hidden) return;  // one at a time; don't fetch for a hidden tab
-  photos.loading = true;
+  if (run !== photos.run || !box) return;  // left the login page, or a newer round took over
+  const later = ms => { clearTimeout(photos.timer); photos.timer = setTimeout(() => nextLoginPhoto(run), ms); };
+  if (document.hidden) { later(10000); return; }  // don't make pictures for a tab nobody is looking at
   const scene = PHOTO_SCENES[photos.scene];
   photos.scene = (photos.scene + 1) % PHOTO_SCENES.length;
   const img = new Image();
   img.alt = `AI picture: ${scene.split(",")[0]}`;
   img.className = "photo";
   img.referrerPolicy = "no-referrer";
-  const done = () => { photos.loading = false; };
-  const giveUp = setTimeout(done, 45000);  // very slow: try again on the next minute
+  let finished = false;
+  const finish = ok => { if (!finished) { finished = true; later(ok ? PHOTO_GAP_MS : PHOTO_RETRY_MS); } };
+  const tooSlow = setTimeout(() => finish(false), 60000);
   img.onload = () => {
-    clearTimeout(giveUp); done();
-    if (!document.getElementById("loginPhotos")) return;
+    clearTimeout(tooSlow); finish(true);
+    if (run !== photos.run || !document.getElementById("loginPhotos")) return;
     box.querySelectorAll(".photo-wait").forEach(w => w.remove());
     const old = box.querySelectorAll("img.photo");
     box.appendChild(img);
-    requestAnimationFrame(() => img.classList.add("shown"));
+    requestAnimationFrame(() => requestAnimationFrame(() => img.classList.add("shown")));
     setTimeout(() => old.forEach(o => o.remove()), 1500);  // after the fade
   };
-  img.onerror = () => { clearTimeout(giveUp); done(); };  // keep whatever is showing
+  img.onerror = () => { clearTimeout(tooSlow); finish(false); };  // keep whatever is showing
   img.src = photoUrl(scene);
 }
 
 function startLoginPhotos() {
-  clearInterval(photos.timer);
+  clearTimeout(photos.timer);
+  photos.run += 1;
   if (window.matchMedia("(max-width: 860px)").matches) return;  // phones: keep the page light and fast
-  nextLoginPhoto();
-  photos.timer = setInterval(nextLoginPhoto, PHOTO_EVERY_MS);
+  nextLoginPhoto(photos.run);
 }
 
 function prettyTarget(t) {
