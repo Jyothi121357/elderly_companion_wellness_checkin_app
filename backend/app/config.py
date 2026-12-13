@@ -40,6 +40,13 @@ class Settings(BaseSettings):
     bhashini_inference_api_key: str = ""
     translate_contact_email: str = ""  # given to MyMemory for the larger free limit (defaults to GMAIL_ADDRESS)
     default_timezone: str = "Asia/Kolkata"
+    # Weekly summary email to the family: day (0 = Monday ... 6 = Sunday) and the elder's local time
+    weekly_summary_day: int = 6
+    weekly_summary_time: str = "19:00"
+    app_url: str = ""  # the web app's address for links in emails; on Vercel it's found automatically
+    # Login page pictures from Pollinations.ai. Optional free key (enter.pollinations.ai) removes their mark.
+    pollinations_key: str = ""
+    login_photo_seconds: int = 60  # make a new picture at most this often
 
     # Notifications: "console" logs every message; "live" uses real providers
     notify_mode: str = "console"

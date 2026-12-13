@@ -72,11 +72,11 @@ class SesEmailProvider:
 
     channel = "email"
 
-    def send(self, to: str, message: str, footer: str = EMAIL_FOOTER) -> SendResult:
+    def send(self, to: str, message: str, footer: str = EMAIL_FOOTER, subject: str | None = None) -> SendResult:
         sender = get_settings().ses_from_email
         if not sender:
             return SendResult(False, "SES_FROM_EMAIL is not set")
-        subject = "Elder Companion: " + message.split(". ")[0][:90]
+        subject = subject or "Elder Companion: " + message.split(". ")[0][:90]
         resp = _ses_client().send_email(
             Source=sender,
             Destination={"ToAddresses": [to]},
@@ -97,7 +97,7 @@ class GmailEmailProvider:
     channel = "email"
     HOST, PORT = "smtp.gmail.com", 587
 
-    def send(self, to: str, message: str, footer: str = EMAIL_FOOTER) -> SendResult:
+    def send(self, to: str, message: str, footer: str = EMAIL_FOOTER, subject: str | None = None) -> SendResult:
         import smtplib
         from email.message import EmailMessage
         from email.utils import formataddr
@@ -108,7 +108,7 @@ class GmailEmailProvider:
         mail = EmailMessage()
         mail["From"] = formataddr(("Elder Companion", address))
         mail["To"] = to
-        mail["Subject"] = "Elder Companion: " + message.split(". ")[0][:90]
+        mail["Subject"] = subject or "Elder Companion: " + message.split(". ")[0][:90]
         mail.set_content(message + footer)
         try:
             with smtplib.SMTP(self.HOST, self.PORT, timeout=20) as smtp:
@@ -177,6 +177,24 @@ def send_login_code_email(to: str, code: str) -> SendResult:
     except Exception as exc:
         logger.exception("Couldn't send login code to %s", to)
         return SendResult(False, f"{type(exc).__name__}: {exc}")
+
+
+def send_email(to: str, subject: str, body: str, footer: str) -> SendResult:
+    """Send one email (not tied to an alert). In console mode it's only printed in the terminal."""
+    if get_settings().notify_mode == "console":
+        logger.warning("[EMAIL -> %s] %s\n%s", to, subject, body)
+        return SendResult(True, "printed in the terminal (NOTIFY_MODE=console)")
+    try:
+        return email_provider().send(to, body, footer=footer, subject=subject)
+    except Exception as exc:
+        logger.exception("Couldn't email %s", to)
+        return SendResult(False, f"{type(exc).__name__}: {exc}")
+
+
+def sms_login_available() -> bool:
+    """Can login codes really be texted? (Live mode with a Fast2SMS key, or console mode for testing.)"""
+    s = get_settings()
+    return s.notify_mode == "console" or bool(s.fast2sms_api_key)
 
 
 def send_login_code_sms(to: str, code: str) -> SendResult:

@@ -12,7 +12,8 @@ from fastapi.staticfiles import StaticFiles
 from app.config import get_settings
 from app.database import engine
 from app.migrate import upgrade_database
-from app.routers import alerts, auth, checkins, cron, elders, medicines, notifications, push, voice, webhooks
+from app.routers import (alerts, auth, checkins, cron, elders, medicines, notifications, photos, push, setup, summary,
+                         voice, webhooks)
 from app.services.scheduler import start_scheduler, stop_scheduler
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -45,13 +46,15 @@ app.add_middleware(
 )
 
 for r in (auth.router, elders.router, checkins.router, alerts.router, medicines.router, voice.router,
-          notifications.router, push.router, cron.router, webhooks.router):
+          notifications.router, push.router, setup.router, photos.router, summary.router, cron.router, webhooks.router):
     app.include_router(r)
 
 
 @app.get("/health", tags=["system"])
 def health():
-    return {"status": "ok", "environment": settings.environment, "demo_mode": settings.otp_dev_mode}
+    return {"status": "ok", "environment": settings.environment, "demo_mode": settings.otp_dev_mode,
+            # The "Demo numbers" shortcuts on the login page: only on a developer's own computer
+            "demo_numbers": settings.otp_dev_mode and settings.environment == "development"}
 
 
 @app.middleware("http")

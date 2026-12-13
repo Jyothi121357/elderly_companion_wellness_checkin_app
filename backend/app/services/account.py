@@ -9,7 +9,7 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
 from app.models import (Alert, AlertEvent, CareLink, CheckIn, Elder, MedicineLog, OtpCode, PushSubscription,
-                        User, VoiceCall)
+                        SetupLink, User, VoiceCall)
 
 
 def delete_elder_data(db: Session, elder: Elder) -> None:
@@ -20,6 +20,7 @@ def delete_elder_data(db: Session, elder: Elder) -> None:
     db.execute(delete(VoiceCall).where(VoiceCall.elder_id == elder.id))
     db.execute(delete(MedicineLog).where(MedicineLog.elder_id == elder.id))
     db.execute(delete(CheckIn).where(CheckIn.elder_id == elder.id))
+    db.execute(delete(SetupLink).where(SetupLink.elder_id == elder.id))
     elder_user_id = elder.user_id
     db.delete(elder)  # also removes contacts, family links, medicines and reminders
     db.flush()
@@ -32,6 +33,7 @@ def delete_elder_data(db: Session, elder: Elder) -> None:
 def _delete_login(db: Session, user: User) -> None:
     db.execute(update(Alert).where(Alert.acknowledged_by == user.id).values(acknowledged_by=None))
     db.execute(delete(PushSubscription).where(PushSubscription.user_id == user.id))
+    db.execute(update(SetupLink).where(SetupLink.created_by == user.id).values(created_by=None))
     for target in (user.phone, user.email):
         if target:
             db.execute(delete(OtpCode).where(OtpCode.phone == target))  # "phone" holds the email too

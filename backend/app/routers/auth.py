@@ -9,24 +9,31 @@ from app.config import get_settings
 from app.database import get_db
 from app.models import PRIVACY_POLICY_VERSION, Elder, User, UserRole, utcnow
 from app.schemas import (ConsentIn, DeleteAccountIn, OtpRequest, OtpRequestResponse, OtpVerify, TokenResponse,
-                         UserOut)
+                         UserOut, UserSettingsIn)
 from app.security import create_access_token, create_otp, get_current_user, verify_otp
 from app.services.account import delete_account
-from app.services.notifications import send_login_code_email, send_login_code_sms
+from app.services.notifications import send_login_code_email, send_login_code_sms, sms_login_available
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 logger = logging.getLogger(__name__)
+NO_SMS_LOGIN = ("Login with a mobile number isn't available yet. Family members: use the Email tab. "
+                "Elders: ask your family to set up this phone with the QR code from their app (People page).")
 
 
 @router.post("/request-otp", response_model=OtpRequestResponse)
 def request_otp(body: OtpRequest, db: Session = Depends(get_db)):
     settings = get_settings()
+    if body.phone and not settings.otp_dev_mode and not sms_login_available():
+        # No SMS service yet: say what to do instead of failing to send
+        raise HTTPException(status_code=503, detail=NO_SMS_LOGIN)
     code = create_otp(db, body.target)
     # Email codes go by email (Gmail or AWS SES); mobile codes go by SMS (Fast2SMS)
     result = send_login_code_email(body.email, code) if body.email else send_login_code_sms(body.phone, code)
     if not result.success and not settings.otp_dev_mode:
-        how = "email" if body.email else "SMS"
-        raise HTTPException(status_code=503, detail=f"We couldn't send the {how} right now. Please try again.")
+        if body.phone:
+            raise HTTPException(status_code=503, detail="We couldn't text the code right now. Please try again, "
+                                                        "or log in with your email.")
+        raise HTTPException(status_code=503, detail="We couldn't send the email right now. Please try again.")
     if settings.otp_dev_mode:
         logger.warning("DEV OTP for %s: %s", body.target, code)
     # Demo mode shows the code on screen only where it couldn't really be delivered: mobile numbers
@@ -82,6 +89,15 @@ def verify(body: OtpVerify, db: Session = Depends(get_db)):
 
 @router.get("/me", response_model=UserOut)
 def me(user: User = Depends(get_current_user)):
+    return user
+
+
+@router.patch("/me", response_model=UserOut)
+def update_me(body: UserSettingsIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Change your own settings (for now: the weekly summary email on or off)."""
+    if body.weekly_summary is not None:
+        user.weekly_summary = body.weekly_summary
+    db.commit()
     return user
 
 

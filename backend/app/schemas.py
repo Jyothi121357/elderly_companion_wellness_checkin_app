@@ -104,6 +104,32 @@ class UserOut(BaseModel):
     language: str
     consent_needed: bool = True  # show the privacy consent screen before anything else
     consent_at: datetime | None = None
+    weekly_summary: bool = True  # gets the Sunday summary email (family accounts)
+
+
+class UserSettingsIn(BaseModel):
+    weekly_summary: bool | None = None
+
+
+# ---------- Setting up the elder's phone with a QR code ----------
+class SetupLinkIn(BaseModel):
+    # Where the web app is open (e.g. https://elder-companion.vercel.app), so the QR code opens the same site
+    origin: str = Field(pattern=r"^https?://[A-Za-z0-9.\-]+(:\d{1,5})?$", max_length=200)
+
+
+class SetupLinkOut(BaseModel):
+    url: str
+    qr_svg: str
+    expires_at: datetime
+
+
+class SetupLinkStatus(BaseModel):
+    active: bool
+    expires_at: datetime | None = None
+
+
+class SetupLoginIn(BaseModel):
+    token: str = Field(min_length=20, max_length=100)
 
 
 class ConsentIn(BaseModel):

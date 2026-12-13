@@ -1026,3 +1026,25 @@ fieldset.delivery.two { grid-template-columns: repeat(auto-fit, minmax(12rem, 1f
 .translate-box { background: var(--paper); border-radius: var(--radius); padding: 0.8rem 1rem; margin: -0.4rem 0 1.2rem; }
 .translate-box .field { margin: 0.8rem 0 0; }
 .translate-box .voice-actions { margin-top: 0; align-items: center; }
+
+/* ---------- Setting up the elder's phone (QR code) ---------- */
+.btn-row { display: flex; flex-wrap: wrap; gap: 0.6rem; margin-top: 0.9rem; }
+.qr-card { display: flex; flex-wrap: wrap; gap: 1.5rem; align-items: center; margin: 1.2rem 0 0.5rem;
+           padding: 1.2rem; border: 2px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+.qr { width: 240px; height: 240px; flex: none; background: #fff; }
+.qr svg { width: 100%; height: 100%; display: block; }
+.qr-steps { margin: 0; padding-left: 1.3rem; max-width: 26rem; line-height: 1.6; }
+.qr-steps li + li { margin-top: 0.5rem; }
+.nudge { margin-top: 1rem; padding: 0.9rem 1rem; border-radius: var(--radius); background: var(--tulsi-soft); }
+.nudge p { margin: 0 0 0.6rem; }
+.setup-page { max-width: 34rem; margin: 0 auto; padding: 3rem 1.5rem; display: flex; flex-direction: column;
+              gap: 1.2rem; align-items: flex-start; }
+.setup-page h1 { font-size: 2rem; margin: 1rem 0 0; }
+.big-note { font-size: 1.2rem; line-height: 1.5; margin: 0; }
+
+/* ---------- Weekly summary email ---------- */
+.toggle-row { display: flex; gap: 0.75rem; align-items: flex-start; line-height: 1.5; cursor: pointer; font-weight: 400; }
+.toggle-row input { width: 1.3rem; height: 1.3rem; margin-top: 0.15rem; flex: none; accent-color: var(--tulsi); }
+.summary-preview { white-space: pre-wrap; font-family: var(--body); font-size: 0.95rem; line-height: 1.55;
+                   background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius);
+                   padding: 1rem; margin: 1rem 0 0; }

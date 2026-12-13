@@ -84,6 +84,7 @@ class User(Base):
     alerts_seen_at: Mapped[datetime | None] = mapped_column(DateTime)  # last time they opened Notifications
     consent_at: Mapped[datetime | None] = mapped_column(DateTime)  # when they agreed to the privacy policy
     consent_version: Mapped[str | None] = mapped_column(String(20))  # which version they agreed to
+    weekly_summary: Mapped[bool] = mapped_column(Boolean, default=True)  # Sunday summary email (family)
 
     care_links: Mapped[list["CareLink"]] = relationship(back_populates="user", cascade="all, delete-orphan")
 
@@ -112,6 +113,7 @@ class Elder(Base):
     notes: Mapped[str | None] = mapped_column(Text)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    weekly_summary_sent_on: Mapped[date | None] = mapped_column(Date)  # elder's date of the last weekly email
 
     contacts: Mapped[list["EmergencyContact"]] = relationship(
         back_populates="elder", cascade="all, delete-orphan", order_by="EmergencyContact.priority"
@@ -354,4 +356,34 @@ class OtpCode(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime)
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     consumed: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class SetupLink(Base):
+    """A one-time link (shown as a QR code) that logs the elder's phone straight into their account.
+
+    Only a hash of the link's secret is stored. It works once, and only until it expires.
+    """
+
+    __tablename__ = "setup_links"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    elder_id: Mapped[int] = mapped_column(ForeignKey("elders.id", ondelete="CASCADE"), index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime)
+    used_at: Mapped[datetime | None] = mapped_column(DateTime)
+    cancelled: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class LoginPhoto(Base):
+    """AI pictures for the login page. The server makes at most one a minute and keeps the last few."""
+
+    __tablename__ = "login_photos"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    image: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)
+    content_type: Mapped[str] = mapped_column(String(40), default="image/jpeg")
+    scene: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)

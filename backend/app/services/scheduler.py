@@ -1,4 +1,5 @@
-"""The every-minute checks: missed check-ins, medicines, wellbeing rules and spoken reminders.
+"""The every-minute checks: missed check-ins, medicines, wellbeing rules, spoken reminders and the
+Sunday summary email.
 
 On a normal server (your laptop, Render) a built-in background clock runs them every minute.
 On Vercel nothing keeps running between requests, so the clock is switched off and an outside
@@ -13,6 +14,7 @@ from app.config import get_settings
 from app.database import SessionLocal
 from app.services.escalation import run_escalation_cycle
 from app.services.medicines import run_medicine_cycle
+from app.services.summary import run_summary_cycle
 from app.services.voice import run_voice_cycle
 from app.services.wellbeing import run_wellbeing_cycle
 
@@ -27,6 +29,7 @@ def run_all_cycles() -> None:
         run_medicine_cycle(db)
         run_wellbeing_cycle(db)
         run_voice_cycle(db)
+        run_summary_cycle(db)
     finally:
         db.close()
 

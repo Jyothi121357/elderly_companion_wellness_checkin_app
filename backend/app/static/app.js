@@ -82,6 +82,7 @@ function route() {
   const user = store.get("user");
   const page = location.hash.replace("#/", "") || "";
   if (page === "privacy" || page === "terms") return renderPolicy(page);  // readable without logging in
+  if (page.startsWith("setup/")) return renderQrSetup(page.slice(6));  // the elder's phone scanned a QR code
   if (!user || page === "login") return renderLogin();
   if (user.consent_needed !== false) return renderConsent();  // agree to the privacy policy first
   if (user.role === "elder") return renderElder();
@@ -134,8 +135,9 @@ const PRIVACY_HTML = `
       email (Google Gmail or Amazon SES), SMS (Fast2SMS) and phone notifications (the browser's push service).</li>
     <li>Reminder messages are translated by Bhashini (Government of India) or MyMemory, which receive only
       the reminder text.</li>
-    <li>The pictures on the login page are made by Pollinations.ai. Your browser loads them directly, so that
-      service sees your internet address, but none of your account details.</li>
+    <li>The pictures on the login page are made by Pollinations.ai. Our server usually fetches them; now and then
+      your browser loads one directly, and then that service sees your internet address, but none of your
+      account details.</li>
     <li>We share information with authorities only when the law requires it.</li>
   </ul>
 
@@ -276,6 +278,42 @@ function deleteAccountPanel(boxId, elderName) {
   });
 }
 
+// ---------- Setting up the elder's phone from a QR code ----------
+function renderQrSetup(token) {
+  const current = store.get("user");
+  const go = async () => {
+    $app.innerHTML = `<div class="setup-page"><div class="brand"><span class="brand-dot"></span>Elder Companion</div>
+      <h1>Setting up this phone…</h1><p class="muted">One moment.</p></div>`;
+    try {
+      const res = await fetch("/auth/setup-login", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token }) });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || "This setup code didn't work.");
+      store.clear();
+      store.set("token", data.access_token);
+      store.set("user", data.user);
+      store.set("elderId", data.elder_id);
+      history.replaceState(null, "", "#/elder");  // don't keep the used code in the address
+      route();
+    } catch (err) {
+      $app.innerHTML = `<div class="setup-page"><div class="brand"><span class="brand-dot"></span>Elder Companion</div>
+        <h1>This code didn't work</h1><p class="big-note">${esc(err.message)}</p>
+        <a class="btn" href="#/login">Go to the login page</a></div>`;
+    }
+  };
+  if (current && current.role !== "elder") {  // a family member's own device: check before switching
+    $app.innerHTML = `<div class="setup-page"><div class="brand"><span class="brand-dot"></span>Elder Companion</div>
+      <h1>Set up this device for the elder?</h1>
+      <p class="big-note">You're logged in as ${esc(current.name || "a family member")}. This code sets this device up
+        as the elder's phone and logs you out here.</p>
+      <button class="btn" id="setupYes">Yes, set it up for them</button>
+      <a class="link" href="#/family">No, keep me logged in</a></div>`;
+    document.getElementById("setupYes").addEventListener("click", go);
+    return;
+  }
+  go();
+}
+
 // ---------- Login ----------
 const LOGIN_ART = `
   <svg class="login-art" viewBox="0 0 240 150" role="img" aria-label="A home with a heart, under the morning sun">
@@ -290,63 +328,63 @@ const LOGIN_ART = `
     <path d="M102 120 c-14 -10 -22 -17 -22 -26 a10 10 0 0 1 22 -3 a10 10 0 0 1 22 3 c0 9 -8 16 -22 26 z" fill="#1F6FB5"/>
   </svg>`;
 
-// Login page pictures: every minute the browser asks Pollinations.ai (free AI pictures) for a new
-// scene of elders and family. The old picture stays until the new one has fully loaded, and if the
-// service is slow or down, the drawing stays, so the page never looks broken.
-const PHOTO_SCENES = [
-  "an Indian grandmother in her 70s in a simple cotton saree, smiling while looking at her phone at home",
-  "an Indian grandfather in his 70s drinking tea on a sunny balcony with potted plants, smiling",
-  "an elderly Indian couple sitting together on a sofa at home, laughing softly",
-  "an Indian grandmother on a video call with her daughter on a tablet, both smiling",
-  "an Indian grandfather reading the newspaper on a veranda in the morning, relaxed",
-  "an Indian grandmother watering tulsi and flower pots in her courtyard, peaceful",
-  "an elderly Indian woman and her adult son sharing a meal at the dining table, happy",
-  "an Indian grandfather taking a slow morning walk in a green Bengaluru park",
-];
-const PHOTO_STYLE = "warm realistic photo, soft natural light, cosy Indian home, gentle and dignified, "
-  + "no text, no watermark, no logos";
-// The free service allows one picture at a time per internet address, with a gap of at least 45 seconds,
-// so the next picture is asked for a minute after the last one FINISHED (a bit longer after a failure).
+// Login page pictures: AI pictures of elders and family, made by the server (Pollinations.ai) at most
+// once a minute for everyone and saved, so every visitor gets the newest one quickly. The old picture
+// stays until the new one has loaded; if nothing works, the drawing stays, so the page never looks broken.
 const PHOTO_GAP_MS = 60 * 1000;
-const PHOTO_RETRY_MS = 90 * 1000;
-const photos = { timer: null, run: 0, scene: Math.floor(Math.random() * PHOTO_SCENES.length) };
+const photos = { timer: null, run: 0, shownId: null };
 
-function photoUrl(scene) {
-  const prompt = encodeURIComponent(`${scene}, ${PHOTO_STYLE}`);
-  const seed = Math.floor(Math.random() * 1e9);
-  return `https://image.pollinations.ai/prompt/${prompt}?width=768&height=576&seed=${seed}&model=flux`;
+function showLoginPhoto(id, run) {
+  return new Promise(resolve => {
+    const box = document.getElementById("loginPhotos");
+    if (!box || run !== photos.run || id === photos.shownId) return resolve(false);
+    const img = new Image();
+    img.className = "photo";
+    img.alt = "A picture of an elder at home with family";
+    img.onload = () => {
+      if (run !== photos.run || !document.getElementById("loginPhotos")) return resolve(false);
+      photos.shownId = id;
+      box.querySelectorAll(".photo-wait").forEach(w => w.remove());
+      const old = box.querySelectorAll("img.photo");
+      box.appendChild(img);
+      requestAnimationFrame(() => requestAnimationFrame(() => img.classList.add("shown")));
+      setTimeout(() => old.forEach(o => o.remove()), 1500);  // after the fade
+      resolve(true);
+    };
+    img.onerror = () => resolve(false);
+    img.src = String(id).startsWith("https://") ? id : `/login-photo/${id}`;
+  });
 }
 
-function nextLoginPhoto(run = photos.run) {
-  const box = document.getElementById("loginPhotos");
-  if (run !== photos.run || !box) return;  // left the login page, or a newer round took over
+// Used only until the server has saved its first picture (e.g. right after setting the app up)
+function directPhotoUrl() {
+  const scene = "an Indian grandmother in her 70s smiling while looking at her phone at home, "
+    + "warm realistic photo, soft natural light, no text";
+  return `https://image.pollinations.ai/prompt/${encodeURIComponent(scene)}?width=768&height=576`
+    + `&seed=${Math.floor(Math.random() * 1e9)}&model=flux&safe=true`;
+}
+
+async function nextLoginPhoto(run = photos.run) {
+  if (run !== photos.run || !document.getElementById("loginPhotos")) return;  // left the login page
   const later = ms => { clearTimeout(photos.timer); photos.timer = setTimeout(() => nextLoginPhoto(run), ms); };
-  if (document.hidden) { later(10000); return; }  // don't make pictures for a tab nobody is looking at
-  const scene = PHOTO_SCENES[photos.scene];
-  photos.scene = (photos.scene + 1) % PHOTO_SCENES.length;
-  const img = new Image();
-  img.alt = `AI picture: ${scene.split(",")[0]}`;
-  img.className = "photo";
-  img.referrerPolicy = "no-referrer";
-  let finished = false;
-  const finish = ok => { if (!finished) { finished = true; later(ok ? PHOTO_GAP_MS : PHOTO_RETRY_MS); } };
-  const tooSlow = setTimeout(() => finish(false), 60000);
-  img.onload = () => {
-    clearTimeout(tooSlow); finish(true);
-    if (run !== photos.run || !document.getElementById("loginPhotos")) return;
-    box.querySelectorAll(".photo-wait").forEach(w => w.remove());
-    const old = box.querySelectorAll("img.photo");
-    box.appendChild(img);
-    requestAnimationFrame(() => requestAnimationFrame(() => img.classList.add("shown")));
-    setTimeout(() => old.forEach(o => o.remove()), 1500);  // after the fade
-  };
-  img.onerror = () => { clearTimeout(tooSlow); finish(false); };  // keep whatever is showing
-  img.src = photoUrl(scene);
+  if (document.hidden) return later(10000);  // nobody is looking: check again soon
+  try {
+    // Show the newest saved picture straight away, then ask for a fresh one (takes up to ~30 seconds)
+    if (photos.shownId === null) {
+      const now = await api("/login-photo/latest");
+      if (now.id) await showLoginPhoto(now.id, run);
+    }
+    const fresh = await api("/login-photo/refresh", { method: "POST" });
+    if (fresh.id) await showLoginPhoto(fresh.id, run);
+    else await showLoginPhoto(directPhotoUrl(), run);  // the server has none yet: ask Pollinations directly
+  } catch { /* keep whatever is showing */ }
+  later(PHOTO_GAP_MS);
 }
 
 function startLoginPhotos() {
   clearTimeout(photos.timer);
   photos.run += 1;
+  photos.shownId = null;
   if (window.matchMedia("(max-width: 860px)").matches) return;  // phones: keep the page light and fast
   nextLoginPhoto(photos.run);
 }
@@ -520,7 +558,7 @@ function renderLogin() {
   }));
   // Demo number shortcuts only make sense in demo mode
   api("/health").then(h => {
-    if (h.demo_mode) document.getElementById("demoNumbers")?.classList.remove("hidden");
+    if (h.demo_numbers) document.getElementById("demoNumbers")?.classList.remove("hidden");
   }).catch(() => {});
 }
 
@@ -1271,7 +1309,11 @@ function renderPeopleSummary(elder) {
     ${elder.contacts.length ? `<ol class="mini-contacts">${elder.contacts.map(c => `
       <li><span class="prio">${c.priority}</span><span><b>${esc(c.name)}</b>${c.relation ? `, ${esc(c.relation)}` : ""}</span></li>`).join("")}</ol>`
       : `<p class="empty">No caregivers yet. Nobody will be alerted.</p>`}
-    <a href="#/people" class="link">Edit details and caregivers</a>`;
+    <a href="#/people" class="link">Edit details and caregivers</a>
+    ${elder.has_app ? "" : `<div class="nudge"><p><b>${esc(elder.name)}'s phone isn't set up yet.</b>
+      Reminders and check-ins need the app open on their phone.</p>
+      <a href="#/people" class="btn small" id="nudgeSetup">Set it up with a QR code</a></div>`}`;
+  document.getElementById("nudgeSetup")?.addEventListener("click", () => sessionStorage.setItem("scrollTo", "phoneSetup"));
 }
 
 // ---------- People page: elder details + caregivers ----------
@@ -1291,13 +1333,122 @@ async function renderPeoplePage() {
       <h1>People</h1>
       <p class="muted">Details about ${esc(e.name)} and everyone who looks after them.</p>
       <section><h2>About ${esc(e.name)}</h2><div class="panel" id="elderDetails"></div></section>
+      <section id="phoneSetup"><h2>${esc(e.name)}'s phone</h2><div class="panel" id="phoneBox"></div></section>
       <section><h2>Who takes care</h2><div class="panel" id="caregivers"></div></section>
+      <section id="weekly"><h2>Weekly summary email</h2><div class="panel" id="weeklyBox"></div></section>
       <section><h2>Your account and privacy</h2><div class="panel" id="accountBox"></div></section>
     </div>`);
   if (!elder) return;
   renderElderDetails(elder);
+  renderPhoneSetup(elder);
   renderCaregivers(elder);
+  renderWeeklySummary(elder);
   deleteAccountPanel("accountBox", elder.name);
+  if (location.hash === "#/people" && sessionStorage.getItem("scrollTo")) {
+    document.getElementById(sessionStorage.getItem("scrollTo"))?.scrollIntoView({ behavior: "smooth" });
+    sessionStorage.removeItem("scrollTo");
+  }
+}
+
+// ---------- People page: set up the elder's phone with a QR code ----------
+async function renderPhoneSetup(elder) {
+  const box = document.getElementById("phoneBox");
+  if (!box) return;
+  let status = { active: false };
+  try { status = await api(`/elders/${elder.id}/setup-link`); } catch { /* show the button anyway */ }
+  if (!document.getElementById("phoneBox")) return;
+  const name = esc(elder.name);
+  box.innerHTML = `
+    <p>${elder.has_app ? `✓ ${name}'s phone is set up.` : `${name}'s phone isn't set up yet.`}
+      Show a QR code here and scan it with ${name}'s phone: the app opens on it already logged in,
+      with no login code needed.</p>
+    ${status.active ? `<p class="muted">A setup code is waiting to be scanned (it works until ${timeOf(status.expires_at)}
+      on ${dayOf(status.expires_at)}). Making a new one cancels it.</p>` : ""}
+    <div class="btn-row">
+      <button class="btn" id="makeQr">${elder.has_app ? "Set up a new phone" : `Set up ${name}'s phone`}</button>
+      ${status.active ? `<button class="btn ghost" id="cancelQr">Cancel the waiting code</button>` : ""}
+    </div>
+    <div id="qrArea"></div>`;
+  document.getElementById("cancelQr")?.addEventListener("click", async () => {
+    try { await api(`/elders/${elder.id}/setup-link`, { method: "DELETE" }); toast("Setup code cancelled."); renderPhoneSetup(elder); }
+    catch (err) { toast(err.message, true); }
+  });
+  document.getElementById("makeQr").addEventListener("click", async e => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    try {
+      const link = await api(`/elders/${elder.id}/setup-link`, { method: "POST", body: { origin: location.origin } });
+      showSetupQr(elder, link);
+    } catch (err) { toast(err.message, true); }
+    btn.disabled = false;
+  });
+}
+
+function showSetupQr(elder, link) {
+  const area = document.getElementById("qrArea");
+  if (!area) return;
+  const name = esc(elder.name);
+  const digits = elder.phone.replace(/\D/g, "");
+  const wa = `https://wa.me/${digits}?text=${encodeURIComponent(`Open this link on your phone to set up Elder Companion: ${link.url}`)}`;
+  area.innerHTML = `
+    <div class="qr-card">
+      <div class="qr">${link.qr_svg}</div>
+      <ol class="qr-steps">
+        <li>On ${name}'s phone, open the <b>Camera</b> (or Google Lens) and point it at this code.</li>
+        <li>Tap the link that appears. Elder Companion opens, already logged in as ${name}.</li>
+        <li>Tap <b>Agree</b>, then <b>Turn on spoken reminders</b>, and allow notifications.</li>
+      </ol>
+    </div>
+    <p class="muted">This code works <b>once</b>, until ${timeOf(link.expires_at)} on ${dayOf(link.expires_at)}.
+      Keep it private: anyone who scans it is logged in as ${name}.</p>
+    <p class="muted">Can't scan? Send the link to ${name}'s phone instead:</p>
+    <div class="btn-row">
+      <a class="btn ghost" href="${wa}" target="_blank" rel="noopener">Send on WhatsApp</a>
+      <button class="btn ghost" id="copyQrLink">Copy link</button>
+    </div>`;
+  document.getElementById("copyQrLink").addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(link.url); toast("Link copied."); }
+    catch { prompt("Copy this link:", link.url); }
+  });
+  area.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
+// ---------- People page: weekly summary email ----------
+function renderWeeklySummary(elder) {
+  const box = document.getElementById("weeklyBox");
+  if (!box) return;
+  const user = store.get("user");
+  const name = esc(elder.name);
+  if (!user.email) {
+    box.innerHTML = `<p>Every Sunday evening, family members get an email about ${name}'s week. You logged in with
+      a mobile number, so there's no email address to send it to. Log in with your email to get it.</p>`;
+    return;
+  }
+  box.innerHTML = `
+    <label class="toggle-row"><input type="checkbox" id="weeklyOn" ${user.weekly_summary !== false ? "checked" : ""}>
+      <span>Email me a summary of ${name}'s week every Sunday evening: check-ins, medicines, reminders and alerts.
+        It goes to <b>${esc(user.email)}</b>.</span></label>
+    <div class="btn-row"><button class="btn ghost" id="weeklyNow">Email me this week's summary now</button></div>
+    <pre class="summary-preview hidden" id="weeklyPreview"></pre>`;
+  document.getElementById("weeklyOn").addEventListener("change", async e => {
+    try {
+      const updated = await api("/auth/me", { method: "PATCH", body: { weekly_summary: e.target.checked } });
+      store.set("user", { ...store.get("user"), ...updated });
+      toast(updated.weekly_summary ? "Weekly summary turned on." : "Weekly summary turned off.");
+    } catch (err) { e.target.checked = !e.target.checked; toast(err.message, true); }
+  });
+  document.getElementById("weeklyNow").addEventListener("click", async e => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    try {
+      const res = await api(`/elders/${elder.id}/weekly-summary/send`, { method: "POST" });
+      toast(res.delivered ? `Sent to ${res.sent_to}.` : "We couldn't send the email. Here's what it says.", !res.delivered);
+      const pre = document.getElementById("weeklyPreview");
+      pre.textContent = res.subject + "\n\n" + res.body;
+      pre.classList.remove("hidden");
+    } catch (err) { toast(err.message, true); }
+    btn.disabled = false;
+  });
 }
 
 function renderElderDetails(elder) {
