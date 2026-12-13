@@ -383,3 +383,16 @@ def test_times_written_any_common_way(client, family, elder):
     for bad in ("25:00", "abc", "0pm"):
         r = client.post(url, headers=family["headers"], json={**base, "times": [bad]})
         assert r.status_code == 422 and "isn't a time" in r.text, bad
+
+
+def test_prompt_carries_the_typed_words_for_phones_without_that_voice(client, family, elder):
+    """If the phone can't speak the elder's language, it can read what the family typed instead."""
+    r = client.post(f"/elders/{elder['id']}/voice/reminders", headers=family["headers"], json={
+        "label": "BP tablet", "message": "take the bp tablet", "source_language": "en",
+        "translated": "ಬಿಪಿ ಮಾತ್ರೆ ತೆಗೆದುಕೊಳ್ಳಿ",
+        "times": ["21:13"], "delivery": "voice"}).json()
+    client.post(f"/elders/{elder['id']}/voice/reminders/{r['id']}/test", headers=family["headers"])
+    amma = login(client, "9876500002")
+    [p] = client.get(f"/elders/{elder['id']}/voice/due", headers=amma["headers"]).json()
+    assert p["message"] == "ಬಿಪಿ ಮಾತ್ರೆ ತೆಗೆದುಕೊಳ್ಳಿ"
+    assert p["original"] == "take the bp tablet" and p["original_language"] == "en"

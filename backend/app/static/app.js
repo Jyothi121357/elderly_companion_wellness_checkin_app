@@ -1001,20 +1001,50 @@ function renderVoiceSwitch() {
   const box = document.getElementById("voiceSwitch");
   if (!box) return;
   if (voice.on) {
-    box.innerHTML = `<p class="voice-on">🔊 Spoken reminders are on${voice.wakeLock ? " · screen stays awake" : ""}</p>`;
+    const lang = store.get("user")?.language || "en";
+    const missing = missingVoiceNote(lang);
+    box.innerHTML = `<p class="voice-on">🔊 Spoken reminders are on${voice.wakeLock ? " · screen stays awake" : ""}</p>${missing}`;
     return;
   }
-  box.innerHTML = `<button class="btn voice-start" id="voiceStart">🔊 Turn on spoken reminders</button>`;
+  if (store.get("voiceWanted")) {
+    // Turned on before, but the page was reloaded: browsers need one tap before they allow sound again
+    box.innerHTML = `<button class="btn voice-start again" id="voiceStart">🔊 Tap here to turn the sound back on</button>`;
+    document.addEventListener("pointerdown", enableVoice, { once: true });  // any tap on the screen does it
+  } else {
+    box.innerHTML = `<button class="btn voice-start" id="voiceStart">🔊 Turn on spoken reminders</button>`;
+  }
   document.getElementById("voiceStart").addEventListener("click", async () => {
-    voice.on = true;
-    say(" ", "en");  // the first tap unlocks speaking on this page
-    chime();
-    await keepScreenOn();
-    renderVoiceSwitch();
+    await enableVoice();
     const n = await turnOnNotifications();
     if (n === "denied") toast("Notifications are blocked. Reminders will still be spoken while this screen is open.", true);
-    pollSpoken(store.get("elderId"));
   });
+}
+
+// Unlocks sound and speech on this page (needs a tap), keeps the screen awake, and remembers the choice
+async function enableVoice() {
+  document.removeEventListener("pointerdown", enableVoice);
+  if (voice.on) return;
+  voice.on = true;
+  store.set("voiceWanted", true);
+  say(" ", "en");  // the first tap unlocks speaking on this page
+  audio();         // ...and sounds
+  beep();
+  await keepScreenOn();
+  renderVoiceSwitch();
+  const elderId = store.get("elderId");
+  if (voice.overlay && voice.pending) { const p = voice.pending; voice.pending = null; voice.deliver?.(2, p); }
+  else if (elderId) pollSpoken(elderId);
+}
+
+// The phone reads messages with its own voices. If it has none for the elder's language, say how to add one.
+function missingVoiceNote(lang) {
+  if (!window.speechSynthesis || lang === "en" || voiceFor(lang)) return "";
+  const voices = speechSynthesis.getVoices();
+  if (!voices.length) return "";  // the list isn't loaded yet; checked again on the next reminder
+  const name = REMINDER_LANGS[lang] || lang;
+  return `<div class="voice-missing"><b>This phone can't speak ${esc(name)} yet.</b> Reminders will ring, but the
+    message may not be read aloud. To fix it: open <b>Settings</b>, search <b>Text-to-speech</b>, choose
+    <b>Google</b> as the engine, tap ⚙ → <b>Install voice data</b> → <b>${esc(name)}</b>.</div>`;
 }
 
 async function pollSpoken(elderId) {
@@ -1026,6 +1056,8 @@ async function pollSpoken(elderId) {
 }
 
 function closeSpoken() {
+  clearInterval(voice.repeat);
+  voice.pending = null;
   if (window.speechSynthesis) speechSynthesis.cancel();
   if (voice.player) { voice.player.pause(); voice.player = null; }
   voice.overlay?.remove();
@@ -1070,15 +1102,23 @@ async function showSpoken(elderId, p) {
   ov.querySelector("#spokenDone").focus();
 
   const deliver = async (times) => {
-    await chime();
+    await ring();
     if (delivery === "text") return;
     if (delivery === "recording") {
       try { return playRecording(await recordingUrl(elderId, p.reminder_id), times); }
-      catch { return say(p.message, p.language, times); }  // recording missing: read the text instead
+      catch { return sayBest(p, times); }  // recording missing: read the text instead
     }
-    return say(p.message, p.language, times);
+    return sayBest(p, times);
   };
+  voice.deliver = (times) => deliver(times);
   ov.querySelector("#spokenAgain")?.addEventListener("click", () => { voice.on = true; deliver(1); });
+  // Like an alarm: ring and say it again every minute until Done (for up to 10 minutes)
+  let rounds = 0;
+  clearInterval(voice.repeat);
+  voice.repeat = setInterval(() => {
+    if (!voice.overlay || voice.shownId !== p.id || ++rounds > 10) return clearInterval(voice.repeat);
+    if (voice.on) deliver(1);
+  }, 60000);
   ov.querySelector("#spokenDone").addEventListener("click", async e => {
     e.currentTarget.disabled = true;
     try {
@@ -1091,8 +1131,49 @@ async function showSpoken(elderId, p) {
   });
 
   if (p.status === "pending") api(`/elders/${elderId}/voice/prompts/${p.id}/spoken`, { method: "POST" }).catch(() => {});
-  if (voice.on) deliver(2);
-  else if (delivery === "text") chime();
+  if (voice.on) { deliver(2); return; }
+  // Sound isn't unlocked on this page yet (e.g. the phone reloaded it): try anyway, and ask for one tap
+  ring();
+  voice.pending = p;
+  const tap = document.createElement("button");
+  tap.className = "btn light tap-to-hear";
+  tap.textContent = delivery === "text" ? "🔔 Tap to turn on the sound" : "🔊 Tap to hear the message";
+  ov.querySelector("#spokenDone").before(tap);
+  tap.addEventListener("click", async () => { tap.remove(); await enableVoice(); });
+}
+
+// Reads the message in the elder's language; if this phone has no voice for it, reads what the family
+// typed (often English) instead, so the elder hears something rather than silence.
+function sayBest(p, times) {
+  if (!window.speechSynthesis || voiceFor(p.language) || !speechSynthesis.getVoices().length) {
+    return say(p.message, p.language, times);
+  }
+  if (p.original && p.original_language && voiceFor(p.original_language)) {
+    return say(p.original, p.original_language, times);
+  }
+  return say(p.message, p.language, times);
+}
+
+// An alarm-clock ring: three bursts of quick beeps (about 3 seconds), louder than the old chime
+function ring() {
+  const ctx = audio();
+  if (!ctx) return Promise.resolve();
+  const start = ctx.currentTime + 0.05;
+  for (let burst = 0; burst < 3; burst++) {
+    for (let i = 0; i < 4; i++) {
+      const t = start + burst * 1.0 + i * 0.13;
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = "square";
+      o.frequency.value = 1050;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.5, t + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.09);
+      o.connect(g).connect(ctx.destination);
+      o.start(t);
+      o.stop(t + 0.1);
+    }
+  }
+  return new Promise(r => setTimeout(r, 3200));
 }
 
 function startSpokenReminders(elderId) {

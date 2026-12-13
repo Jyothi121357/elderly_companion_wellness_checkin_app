@@ -136,7 +136,9 @@ def _prompt_out(p: VoiceCall) -> VoicePromptOut:
                           language=p.language, message=p.message, status=p.status, attempt=p.attempt,
                           scheduled_time=p.scheduled_time, done_word=DONE_WORD.get(p.language, "Done"),
                           delivery=r.delivery if r else "both", reminder_id=p.reminder_id,
-                          has_recording=bool(r and r.audio_type))
+                          has_recording=bool(r and r.audio_type),
+                          original=r.message if r and r.message and r.message != p.message else None,
+                          original_language=(r.source_language or "en") if r and r.message else None)
 
 
 def _elder_prompt(db: Session, user: User, elder_id: int, prompt_id: int):

@@ -1063,3 +1063,9 @@ fieldset.delivery.two { grid-template-columns: repeat(auto-fit, minmax(12rem, 1f
               padding: 0.5rem 1rem; border-radius: 999px; }
 .warn-text { color: #a4520b; font-weight: 600; }
 .sos { -webkit-touch-callout: none; }
+
+/* Spoken reminders: sound back on after a reload, missing voices, tap to hear */
+.voice-start.again { background: var(--marigold, #f2a516); color: #1d2433; border-color: transparent; }
+.voice-missing { margin: 0.8rem auto 0; max-width: 26rem; text-align: left; font-size: 0.95rem; line-height: 1.5;
+                 background: #fff4dc; border: 1px solid #f0d08a; border-radius: var(--radius); padding: 0.8rem 1rem; }
+.tap-to-hear { font-size: 1.3rem; padding: 1rem 1.8rem; margin-bottom: 0.5rem; }

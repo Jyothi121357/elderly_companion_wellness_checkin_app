@@ -692,6 +692,9 @@ class VoicePromptOut(BaseModel):
     delivery: str = "voice"  # voice | text
     reminder_id: int | None = None  # to fetch the recording
     has_recording: bool = False
+    # What the family typed, before translation: spoken instead if the phone has no voice for `language`
+    original: str | None = None
+    original_language: str | None = None
 
 
 class TranslateIn(BaseModel):
