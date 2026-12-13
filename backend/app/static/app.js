@@ -332,7 +332,7 @@ function nextLoginPhoto() {
     if (!document.getElementById("loginPhotos")) return;
     box.querySelectorAll(".photo-wait").forEach(w => w.remove());
     const old = box.querySelectorAll("img.photo");
-    box.insertBefore(img, box.querySelector(".photo-note"));
+    box.appendChild(img);
     requestAnimationFrame(() => img.classList.add("shown"));
     setTimeout(() => old.forEach(o => o.remove()), 1500);  // after the fade
   };
@@ -362,7 +362,6 @@ function renderLogin() {
           <p>If the tap doesn't come, the people who love you hear about it, in time.</p>
           <figure class="login-photos" id="loginPhotos" aria-live="off">
             <div class="photo-wait">${LOGIN_ART}</div>
-            <figcaption class="photo-note">A new picture every minute, made by AI</figcaption>
           </figure>
         </div>
         <p class="muted">Works on any phone. Reminders can be spoken aloud in Kannada, Hindi, Tamil, Telugu or English.</p>
