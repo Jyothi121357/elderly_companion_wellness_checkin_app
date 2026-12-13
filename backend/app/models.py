@@ -30,7 +30,7 @@ def utcnow() -> datetime:
 
 
 # Change this date whenever the privacy policy or terms change: everyone is asked to agree again.
-PRIVACY_POLICY_VERSION = "2026-12-10"
+PRIVACY_POLICY_VERSION = "2026-12-13"
 
 
 class UserRole(str, enum.Enum):

@@ -97,7 +97,7 @@ window.addEventListener("hashchange", route);
 // Plain-language documents. Have a lawyer review them before launch. If you change them, also
 // change PRIVACY_POLICY_VERSION in app/models.py so everyone is asked to agree again.
 const SUPPORT_EMAIL = "kishl.9964@gmail.com";  // change to the startup's support address
-const POLICY_DATE = "10 December 2026";
+const POLICY_DATE = "13 December 2026";
 
 const PRIVACY_HTML = `
   <h1>Privacy policy</h1>
@@ -132,6 +132,10 @@ const PRIVACY_HTML = `
     <li>Family contacts receive only the alert messages sent to them.</li>
     <li>Services we use to run the app process data only to provide that service: hosting and database,
       email (Google Gmail or Amazon SES), SMS (Fast2SMS) and phone notifications (the browser's push service).</li>
+    <li>Reminder messages are translated by Bhashini (Government of India) or MyMemory, which receive only
+      the reminder text.</li>
+    <li>The pictures on the login page are made by Pollinations.ai. Your browser loads them directly, so that
+      service sees your internet address, but none of your account details.</li>
     <li>We share information with authorities only when the law requires it.</li>
   </ul>
 
@@ -286,6 +290,63 @@ const LOGIN_ART = `
     <path d="M102 120 c-14 -10 -22 -17 -22 -26 a10 10 0 0 1 22 -3 a10 10 0 0 1 22 3 c0 9 -8 16 -22 26 z" fill="#1F6FB5"/>
   </svg>`;
 
+// Login page pictures: every minute the browser asks Pollinations.ai (free AI pictures) for a new
+// scene of elders and family. The old picture stays until the new one has fully loaded, and if the
+// service is slow or down, the drawing stays, so the page never looks broken.
+const PHOTO_SCENES = [
+  "an Indian grandmother in her 70s in a simple cotton saree, smiling while looking at her phone at home",
+  "an Indian grandfather in his 70s drinking tea on a sunny balcony with potted plants, smiling",
+  "an elderly Indian couple sitting together on a sofa at home, laughing softly",
+  "an Indian grandmother on a video call with her daughter on a tablet, both smiling",
+  "an Indian grandfather reading the newspaper on a veranda in the morning, relaxed",
+  "an Indian grandmother watering tulsi and flower pots in her courtyard, peaceful",
+  "an elderly Indian woman and her adult son sharing a meal at the dining table, happy",
+  "an Indian grandfather taking a slow morning walk in a green Bengaluru park",
+];
+const PHOTO_STYLE = "warm realistic photo, soft natural light, cosy Indian home, gentle and dignified, "
+  + "no text, no watermark, no logos";
+const PHOTO_EVERY_MS = 60 * 1000;
+const photos = { timer: null, scene: Math.floor(Math.random() * PHOTO_SCENES.length), loading: false };
+
+function photoUrl(scene) {
+  const prompt = encodeURIComponent(`${scene}, ${PHOTO_STYLE}`);
+  const seed = Math.floor(Math.random() * 1e9);
+  return `https://image.pollinations.ai/prompt/${prompt}?width=768&height=576&seed=${seed}&nologo=true&model=flux`;
+}
+
+function nextLoginPhoto() {
+  const box = document.getElementById("loginPhotos");
+  if (!box) { clearInterval(photos.timer); photos.timer = null; return; }  // left the login page
+  if (photos.loading || document.hidden) return;  // one at a time; don't fetch for a hidden tab
+  photos.loading = true;
+  const scene = PHOTO_SCENES[photos.scene];
+  photos.scene = (photos.scene + 1) % PHOTO_SCENES.length;
+  const img = new Image();
+  img.alt = `AI picture: ${scene.split(",")[0]}`;
+  img.className = "photo";
+  img.referrerPolicy = "no-referrer";
+  const done = () => { photos.loading = false; };
+  const giveUp = setTimeout(done, 45000);  // very slow: try again on the next minute
+  img.onload = () => {
+    clearTimeout(giveUp); done();
+    if (!document.getElementById("loginPhotos")) return;
+    box.querySelectorAll(".photo-wait").forEach(w => w.remove());
+    const old = box.querySelectorAll("img.photo");
+    box.insertBefore(img, box.querySelector(".photo-note"));
+    requestAnimationFrame(() => img.classList.add("shown"));
+    setTimeout(() => old.forEach(o => o.remove()), 1500);  // after the fade
+  };
+  img.onerror = () => { clearTimeout(giveUp); done(); };  // keep whatever is showing
+  img.src = photoUrl(scene);
+}
+
+function startLoginPhotos() {
+  clearInterval(photos.timer);
+  if (window.matchMedia("(max-width: 860px)").matches) return;  // phones: keep the page light and fast
+  nextLoginPhoto();
+  photos.timer = setInterval(nextLoginPhoto, PHOTO_EVERY_MS);
+}
+
 function prettyTarget(t) {
   return t.startsWith("+91") ? `+91 ${t.slice(3, 8)} ${t.slice(8)}` : t;
 }
@@ -297,15 +358,12 @@ function renderLogin() {
       <div class="login-story">
         <div class="brand"><span class="brand-dot"></span>Elder Companion</div>
         <div>
-          ${LOGIN_ART}
           <h1>One tap a day tells your family you're okay.</h1>
           <p>If the tap doesn't come, the people who love you hear about it, in time.</p>
-          <ol class="login-ladder">
-            <li><b>10:00</b><span>Check-in time passes with no tap</span></li>
-            <li><b>10:00</b><span>Amma gets a gentle reminder</span></li>
-            <li><b>10:30</b><span>First family contact is alerted</span></li>
-            <li><b>11:00</b><span>Next contact is alerted, until someone responds</span></li>
-          </ol>
+          <figure class="login-photos" id="loginPhotos" aria-live="off">
+            <div class="photo-wait">${LOGIN_ART}</div>
+            <figcaption class="photo-note">A new picture every minute, made by AI</figcaption>
+          </figure>
         </div>
         <p class="muted">Works on any phone. Reminders can be spoken aloud in Kannada, Hindi, Tamil, Telugu or English.</p>
       </div>
@@ -358,6 +416,7 @@ function renderLogin() {
         </div>
       </div>
     </div>`;
+  startLoginPhotos();
 
   const startForm = document.getElementById("startForm");
   const codeForm = document.getElementById("codeForm");

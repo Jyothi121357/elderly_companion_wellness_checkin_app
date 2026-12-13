@@ -205,6 +205,16 @@ select:focus {
 .brand { font-family: var(--display); font-weight: 800; font-size: 1.3rem; }
 .brand-dot { display: inline-block; width: 0.7em; height: 0.7em; border-radius: 50%;
              background: var(--tulsi); margin-right: 0.4em; vertical-align: 0.02em; }
+.login-photos { position: relative; margin: 1.75rem 0 0; width: min(100%, 30rem, 52vh * 4 / 3); aspect-ratio: 4 / 3;
+                border-radius: 18px; overflow: hidden; background: #EAF3FD; box-shadow: 0 10px 30px rgba(31, 111, 181, 0.15); }
+.login-photos .photo { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover;
+                       opacity: 0; transition: opacity 1.2s ease; }
+.login-photos .photo.shown { opacity: 1; }
+.login-photos .photo-wait { position: absolute; inset: 0; display: grid; place-items: center; }
+.login-photos .photo-wait .login-art { width: 55%; margin: 0; opacity: 0.8; }
+.login-photos .photo-note { position: absolute; left: 0.6rem; bottom: 0.6rem; z-index: 2; font-size: 0.8rem;
+                            background: rgba(255, 255, 255, 0.85); color: var(--ink); padding: 0.2rem 0.6rem; border-radius: 999px; }
+@media (prefers-reduced-motion: reduce) { .login-photos .photo { transition: none; } }
 .login-ladder { list-style: none; padding: 0; margin: 2rem 0 0; max-width: 30rem; }
 .login-ladder li { display: flex; gap: 0.9rem; padding: 0.65rem 0; border-top: 1px solid #C8DCF1; }
 .login-ladder b { color: var(--tulsi); min-width: 4.5rem; }
@@ -753,7 +763,8 @@ details.add form {
     padding: 2rem 1.5rem;
   }
 
-  .login-ladder {
+  .login-ladder,
+  .login-photos {
     display: none;
   }
 
