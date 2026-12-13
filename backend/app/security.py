@@ -53,8 +53,12 @@ def verify_otp(db: Session, phone: str, code: str) -> bool:
     otp.attempts += 1
     ok = hmac.compare_digest(otp.code_hash, _hash_code(phone, code))
     if ok:
+        # Used up only when the login itself is saved (the caller commits), so if anything fails
+        # after this point the same code still works on the next try.
         otp.consumed = True
-    db.commit()
+        db.flush()
+    else:
+        db.commit()  # a wrong guess always counts
     return ok
 
 

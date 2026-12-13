@@ -78,13 +78,15 @@ def verify(body: OtpVerify, db: Session = Depends(get_db)):
         user.language = elder.language
         user.name = user.name or elder.name
 
-    db.commit()
+    db.flush()
     linked = db.scalar(select(Elder).where(Elder.user_id == user.id))
-    return TokenResponse(
+    response = TokenResponse(
         access_token=create_access_token(user.id),
         user=UserOut.model_validate(user),
         elder_id=linked.id if linked else None,
     )
+    db.commit()  # only now is the code used up, so a failure above leaves it usable
+    return response
 
 
 @router.get("/me", response_model=UserOut)

@@ -266,3 +266,16 @@ def test_key_goes_in_a_header_never_the_address(monkeypatch):
     monkeypatch.setattr(get_settings(), "pollinations_key", "")
     url, headers = photos.picture_request("a grandmother")
     assert url.startswith("https://image.pollinations.ai/prompt/") and headers == {}
+
+
+def test_code_still_works_if_login_fails_halfway(client, monkeypatch):
+    """A crash after the code was checked must not use the code up."""
+    code = client.post("/auth/request-otp", json={"email": "kishan@example.com"}).json()["dev_otp"]
+    import app.routers.auth as auth_router
+    real = auth_router.create_access_token
+    monkeypatch.setattr(auth_router, "create_access_token", lambda uid: (_ for _ in ()).throw(RuntimeError("boom")))
+    with pytest.raises(RuntimeError):
+        client.post("/auth/verify-otp", json={"email": "kishan@example.com", "code": code, "name": "Kishan"})
+    monkeypatch.setattr(auth_router, "create_access_token", real)
+    res = client.post("/auth/verify-otp", json={"email": "kishan@example.com", "code": code, "name": "Kishan"})
+    assert res.status_code == 200, res.text
