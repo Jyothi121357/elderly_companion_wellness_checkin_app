@@ -171,12 +171,13 @@ def test_done_on_medicine_reminder_marks_doses_taken(db):
 def fake_webpush(monkeypatch):
     sent = []
 
-    def fake(subscription_info, data, vapid_private_key=None, vapid_claims=None, ttl=0):
+    def fake(subscription_info, data, vapid_private_key=None, vapid_claims=None, ttl=0, headers=None):
         if "gone" in subscription_info["endpoint"]:
             class Gone:
                 status_code = 410
             raise push.WebPushException("gone", response=Gone())
-        sent.append({"endpoint": subscription_info["endpoint"], "data": data, "claims": vapid_claims})
+        sent.append({"endpoint": subscription_info["endpoint"], "data": data, "claims": vapid_claims,
+                     "headers": headers})
     monkeypatch.setattr(push, "webpush", fake)
     return sent
 

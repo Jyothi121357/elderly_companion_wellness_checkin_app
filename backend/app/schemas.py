@@ -348,6 +348,18 @@ class AlertOut(BaseModel):
     events: list[AlertEventOut] = []
 
 
+class EmergencyOut(BaseModel):
+    """An unanswered SOS or fall alert, for the family's alarm screen."""
+    id: int
+    elder_id: int
+    elder_name: str
+    elder_phone: str
+    type: AlertType
+    created_at: datetime
+    latitude: float | None = None
+    longitude: float | None = None
+
+
 # ---------- Medicines ----------
 MEDICINE_CATEGORIES = {"bp", "diabetes", "thyroid", "heart", "cholesterol", "other"}
 

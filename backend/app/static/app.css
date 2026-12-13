@@ -1048,3 +1048,18 @@ fieldset.delivery.two { grid-template-columns: repeat(auto-fit, minmax(12rem, 1f
 .summary-preview { white-space: pre-wrap; font-family: var(--body); font-size: 0.95rem; line-height: 1.55;
                    background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius);
                    padding: 1rem; margin: 1rem 0 0; }
+
+/* ---------- SOS and fall: the elder's "sent" screen and the family alarm ---------- */
+.overlay.sos-sent,
+.overlay.family-alarm { background: #a01616; gap: 1rem; }
+.overlay.family-alarm { z-index: 60; }
+.overlay .big-note { color: #fff; font-size: 1.3rem; }
+.btn.light { background: #fff; color: #8f1414; border-color: #fff; }
+.btn.light:hover { background: #ffecec; }
+.link.light { color: #fff; font-size: 1.15rem; margin-top: 0.5rem; }
+.alarm-actions { display: flex; flex-wrap: wrap; gap: 0.75rem; justify-content: center; margin-top: 0.5rem; }
+.alarm-actions .btn { font-size: 1.2rem; padding: 0.95rem 1.8rem; }
+.sound-hint { margin-top: 1rem; font-size: 1.05rem; background: rgba(255, 255, 255, 0.15);
+              padding: 0.5rem 1rem; border-radius: 999px; }
+.warn-text { color: #a4520b; font-weight: 600; }
+.sos { -webkit-touch-callout: none; }

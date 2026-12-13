@@ -70,6 +70,7 @@ function getLocation() {
 function logout() {
   store.clear();
   stopTimers();
+  stopEmergencyWatch();
   location.hash = "#/login";
 }
 
@@ -86,6 +87,7 @@ function route() {
   if (!user || page === "login") return renderLogin();
   if (user.consent_needed !== false) return renderConsent();  // agree to the privacy policy first
   if (user.role === "elder") return renderElder();
+  startEmergencyWatch();  // family: ring an alarm on any page while an SOS or fall alert is unanswered
   if (page === "medicines") return renderMedicinesPage();
   if (page === "voice") return renderVoicePage();
   if (page === "people") return renderPeoplePage();
@@ -647,11 +649,13 @@ async function renderElder() {
     } catch (err) { toast(err.message, true); e.target.disabled = false; }
   });
 
-  // SOS: press and hold for 3 seconds
+  // SOS: press and hold for 3 seconds. The finger is "captured" so a small slide doesn't cancel it.
   const sos = document.getElementById("sos");
   let holdTimer = null;
-  const startHold = () => {
+  const startHold = e => {
     if (holdTimer) return;
+    if (e?.pointerId !== undefined) { try { sos.setPointerCapture(e.pointerId); } catch { /* fine */ } }
+    navigator.vibrate?.(60);
     sos.classList.add("holding");
     sos.querySelector(".label").textContent = "Keep holding...";
     holdTimer = setTimeout(fireSos, 3000);
@@ -664,15 +668,19 @@ async function renderElder() {
   };
   async function fireSos() {
     holdTimer = null;
+    navigator.vibrate?.([300, 100, 300, 100, 300]);
     sos.querySelector(".label").textContent = "Sending SOS...";
+    sirenStart(60000);  // straight away, while the finger is still on the screen
     try {
-      await api(`/elders/${elderId}/sos`, { method: "POST", body: await getLocation() });
-      toast("SOS sent. Your family has been alerted.");
-    } catch (err) { toast(err.message, true); }
+      const alert = await api(`/elders/${elderId}/sos`, { method: "POST", body: await getLocation() });
+      showEmergencySent(elderId, alert);
+    } catch (err) { sirenStop(); toast(err.message, true); }
     setTimeout(endHold, 1500);
   }
-  sos.addEventListener("pointerdown", startHold);
-  ["pointerup", "pointerleave", "pointercancel"].forEach(ev => sos.addEventListener(ev, () => { if (holdTimer) endHold(); }));
+  sos.addEventListener("pointerdown", e => { e.preventDefault(); startHold(e); });
+  sos.addEventListener("pointerup", () => { if (holdTimer) endHold(); });
+  sos.addEventListener("pointercancel", () => { if (holdTimer) endHold(); });
+  sos.addEventListener("pointerleave", e => { if (e.pointerType === "mouse" && holdTimer) endHold(); });
   sos.addEventListener("keydown", e => { if ((e.key === " " || e.key === "Enter") && !e.repeat) { e.preventDefault(); startHold(); } });
   sos.addEventListener("keyup", e => { if ((e.key === " " || e.key === "Enter") && holdTimer) endHold(); });
   sos.addEventListener("contextmenu", e => e.preventDefault());
@@ -708,27 +716,199 @@ function startFallCountdown(elderId) {
   ov.querySelector("#fine").focus();
   const close = () => { clearInterval(tick); ov.remove(); fallOpen = false; };
   ov.querySelector("#fine").addEventListener("click", () => { close(); toast("Okay, no alert sent."); });
+  beep();
   const tick = setInterval(async () => {
     left -= 1;
     ov.querySelector("#count").textContent = left;
-    if (left <= 0) {
-      close();
-      try {
-        await api(`/elders/${elderId}/fall`, { method: "POST", body: await getLocation() });
-        toast("Fall alert sent to your family.");
-      } catch (err) { toast(err.message, true); }
-    }
+    if (left > 0) { beep(left <= 10); return; }
+    close();
+    sirenStart(60000);
+    try {
+      const alert = await api(`/elders/${elderId}/fall`, { method: "POST", body: await getLocation() });
+      showEmergencySent(elderId, alert);
+    } catch (err) { sirenStop(); toast(err.message, true); }
   }, 1000);
 }
 
-// On phones: a sudden jolt above ~2.5g opens the fall check
+// After an SOS or fall alert on the elder's phone: a siren (so people nearby hear it too) and a red
+// screen saying the family is being told, with "I'm safe" in case it was a mistake.
+function showEmergencySent(elderId, alert) {
+  document.querySelector(".overlay.sos-sent")?.remove();
+  const what = alert.type === "fall" ? "Fall alert sent" : "SOS sent";
+  const ov = document.createElement("div");
+  ov.className = "overlay sos-sent";
+  ov.setAttribute("role", "alertdialog");
+  ov.innerHTML = `<h1>${what}</h1><p class="big-note">Your family is being alerted now.</p>
+    <button class="btn light" id="imSafe">I'm safe, cancel the alert</button>
+    <button class="link light" id="stopSound">Stop the sound</button>`;
+  document.body.appendChild(ov);
+  const close = () => { sirenStop(); ov.remove(); };
+  ov.querySelector("#stopSound").addEventListener("click", e => {
+    if (e.currentTarget.dataset.closes) return close();
+    sirenStop();
+    e.currentTarget.textContent = "Close";
+    e.currentTarget.dataset.closes = "1";
+  });
+  ov.querySelector("#imSafe").addEventListener("click", async e => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    try {
+      await api(`/alerts/${alert.id}/cancel`, { method: "POST" });
+      close();
+      toast("Okay. Your family has been told you're safe.");
+    } catch (err) { btn.disabled = false; toast(err.message, true); }
+  });
+}
+
+// ---------- Alarm sounds (made in the browser, no sound files) ----------
+const siren = { ctx: null, osc: null, gain: null, flip: null, stopAt: null };
+
+function audio() {
+  try {
+    siren.ctx = siren.ctx || new (window.AudioContext || window.webkitAudioContext)();
+    if (siren.ctx.state === "suspended") siren.ctx.resume();
+    return siren.ctx;
+  } catch { return null; }
+}
+
+// A two-tone siren. Returns false if the browser blocked sound (it needs a tap on the page first).
+function sirenStart(maxMs = 5 * 60 * 1000) {
+  const ctx = audio();
+  if (!ctx) return false;
+  if (!siren.osc) {
+    siren.osc = ctx.createOscillator();
+    siren.gain = ctx.createGain();
+    siren.osc.type = "triangle";
+    siren.gain.gain.value = 0.6;
+    siren.osc.connect(siren.gain).connect(ctx.destination);
+    siren.osc.start();
+    let high = false;
+    siren.flip = setInterval(() => {
+      high = !high;
+      siren.osc?.frequency.setValueAtTime(high ? 960 : 650, ctx.currentTime);
+    }, 450);
+  }
+  clearTimeout(siren.stopAt);
+  siren.stopAt = setTimeout(sirenStop, maxMs);
+  return ctx.state === "running";
+}
+
+function sirenStop() {
+  clearInterval(siren.flip);
+  clearTimeout(siren.stopAt);
+  try { siren.osc?.stop(); } catch { /* already stopped */ }
+  siren.osc?.disconnect();
+  siren.osc = null;
+}
+
+function beep(urgent = false) {
+  const ctx = audio();
+  if (!ctx) return;
+  const o = ctx.createOscillator(), g = ctx.createGain();
+  o.frequency.value = urgent ? 1100 : 880;
+  g.gain.setValueAtTime(0.4, ctx.currentTime);
+  g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.25);
+  o.connect(g).connect(ctx.destination);
+  o.start();
+  o.stop(ctx.currentTime + 0.25);
+}
+
+// ---------- Family: alarm while an SOS or fall alert is unanswered ----------
+// Every 10 seconds (on any family page) the app asks for unanswered SOS / fall alerts. While there is one,
+// a red screen covers the page and a siren rings until someone taps "I'm handling it" or the elder says
+// they're safe. Browsers only play sound after the page has been tapped once; if it hasn't, the screen
+// asks for a tap.
+const emergencyWatch = { timer: null, shownId: null };
+
+function startEmergencyWatch() {
+  if (emergencyWatch.timer) return;
+  checkEmergencies();
+  emergencyWatch.timer = setInterval(checkEmergencies, 10000);
+}
+
+function stopEmergencyWatch() {
+  clearInterval(emergencyWatch.timer);
+  emergencyWatch.timer = null;
+  closeFamilyAlarm();
+}
+
+async function checkEmergencies() {
+  const user = store.get("user");
+  if (!user || user.role === "elder") return stopEmergencyWatch();
+  let open;
+  try { open = await api("/emergencies"); } catch { return; }
+  if (!open.length) {
+    if (emergencyWatch.shownId) { closeFamilyAlarm(); toast("The alert has been answered."); }
+    return;
+  }
+  if (emergencyWatch.shownId !== open[0].id) showFamilyAlarm(open[0], open.length);
+}
+
+function showFamilyAlarm(e, count) {
+  closeFamilyAlarm();
+  emergencyWatch.shownId = e.id;
+  const name = esc(e.elder_name);
+  const what = e.type === "fall" ? `${name} may have fallen and didn't answer` : `${name} pressed SOS`;
+  const map = e.latitude != null ? `<a class="btn light" href="https://maps.google.com/?q=${e.latitude},${e.longitude}"
+      target="_blank" rel="noopener">See where they are</a>` : "";
+  const ov = document.createElement("div");
+  ov.className = "overlay family-alarm";
+  ov.setAttribute("role", "alertdialog");
+  ov.innerHTML = `<h1>🚨 ${what}</h1>
+    <p class="big-note">at ${timeOf(e.created_at)}${count > 1 ? ` (${count} alerts waiting)` : ""}</p>
+    <div class="alarm-actions">
+      <a class="btn light" href="tel:${esc(e.elder_phone)}">📞 Call ${name}</a>
+      ${map}
+      <button class="btn" id="handling">I'm handling it</button>
+    </div>
+    <p class="sound-hint hidden" id="soundHint">Tap anywhere to sound the alarm.</p>`;
+  document.body.appendChild(ov);
+  if (!sirenStart()) {
+    ov.querySelector("#soundHint").classList.remove("hidden");
+    ov.addEventListener("pointerdown", () => { if (sirenStart()) ov.querySelector("#soundHint").classList.add("hidden"); },
+                        { once: true });
+  }
+  navigator.vibrate?.([500, 200, 500, 200, 500]);
+  ov.querySelector("#handling").addEventListener("click", async ev => {
+    const btn = ev.currentTarget;
+    btn.disabled = true;
+    try {
+      await api(`/alerts/${e.id}/acknowledge`, { method: "POST" });
+      closeFamilyAlarm();
+      toast("Thank you. Others will see that you're handling it.");
+      checkEmergencies();
+    } catch (err) { btn.disabled = false; toast(err.message, true); }
+  });
+}
+
+function closeFamilyAlarm() {
+  emergencyWatch.shownId = null;
+  sirenStop();
+  document.querySelector(".overlay.family-alarm")?.remove();
+}
+
+// On phones: a fall looks like a hard jolt (over ~3g) followed by the phone lying still. Picking the phone
+// up, waving it or putting it down hard has the jolt but not the stillness, so it doesn't open the check.
 function watchForFalls(elderId) {
   if (!("DeviceMotionEvent" in window)) return;
+  let joltAt = 0;
+  let still = [];
   const onMotion = e => {
     const a = e.accelerationIncludingGravity;
     if (!a || a.x == null) return;
     const g = Math.sqrt(a.x * a.x + a.y * a.y + a.z * a.z) / 9.81;
-    if (g > 2.5) startFallCountdown(elderId);
+    const now = Date.now();
+    if (g > 3) { joltAt = now; still = []; return; }
+    if (!joltAt) return;
+    if (now - joltAt > 6000) { joltAt = 0; return; }  // no stillness after the jolt: not a fall
+    if (now - joltAt < 1000) return;  // let the bounce settle
+    still.push(Math.abs(g - 1) < 0.25);
+    if (still.length >= 40) {  // about two seconds of readings
+      const lyingStill = still.filter(Boolean).length / still.length > 0.85;
+      joltAt = 0;
+      still = [];
+      if (lyingStill) startFallCountdown(elderId);
+    }
   };
   window.addEventListener("devicemotion", onMotion);
   window.addEventListener("hashchange", () => window.removeEventListener("devicemotion", onMotion), { once: true });
@@ -1314,6 +1494,27 @@ function renderPeopleSummary(elder) {
       Reminders and check-ins need the app open on their phone.</p>
       <a href="#/people" class="btn small" id="nudgeSetup">Set it up with a QR code</a></div>`}`;
   document.getElementById("nudgeSetup")?.addEventListener("click", () => sessionStorage.setItem("scrollTo", "phoneSetup"));
+  familyAlertsSwitch(box);
+}
+
+// Family: phone or laptop notifications for SOS and falls, even when the app is closed
+function familyAlertsSwitch(box) {
+  if (!("Notification" in window) || !("serviceWorker" in navigator) || !("PushManager" in window)) return;
+  if (Notification.permission === "granted") { turnOnNotifications(); return; }  // keep this device signed up
+  if (Notification.permission === "denied") {
+    box.insertAdjacentHTML("beforeend", `<p class="muted alerts-off">Notifications are blocked for this site, so SOS
+      alerts can't pop up here. Allow them in the browser's site settings.</p>`);
+    return;
+  }
+  box.insertAdjacentHTML("beforeend", `<div class="nudge alerts-nudge"><p><b>Get SOS and fall alerts on this device</b>,
+    even when the app is closed.</p><button class="btn small" id="familyAlertsOn">Turn on alerts</button></div>`);
+  document.getElementById("familyAlertsOn").addEventListener("click", async e => {
+    audio();  // this tap also lets the alarm sound play later
+    const res = await turnOnNotifications();
+    if (res === "on") { e.target.closest(".alerts-nudge").remove(); toast("Alerts are on for this device."); }
+    else toast(res === "denied" ? "Notifications were blocked. You can allow them in the browser's site settings."
+                                : "This browser can't show alerts.", true);
+  });
 }
 
 // ---------- People page: elder details + caregivers ----------
@@ -1524,7 +1725,7 @@ async function renderCaregivers(elder) {
         <div class="med-top">
           <div class="who"><span class="prio" title="Alerted ${c.priority === 1 ? "first" : "in order " + c.priority}">${c.priority}</span>
             <div><b>${esc(c.name)}</b>${c.relation ? ` <span class="muted">${esc(c.relation)}</span>` : ""}
-              <small>${esc(c.phone)}</small><small>${c.email ? esc(c.email) : "No email: add one to get email alerts"}</small></div></div>
+              <small>${esc(c.phone)}</small><small>${c.email ? esc(c.email) : `<span class="warn-text">⚠ No email. Add one, or ${esc(c.name)} won't hear about SOS, falls or missed check-ins (SMS isn't set up yet).</span>`}</small></div></div>
           <button class="link" data-del="${c.id}" aria-label="Remove ${esc(c.name)}">Remove</button>
         </div>
         <details class="add stock-add"><summary>Edit</summary>

@@ -5,14 +5,15 @@ self.addEventListener("activate", e => e.waitUntil(self.clients.claim()));
 self.addEventListener("push", event => {
   let data = { title: "Elder Companion", body: "You have a reminder.", url: "/app/#/elder" };
   try { data = { ...data, ...event.data.json() }; } catch { /* plain text or empty */ }
+  const emergency = data.kind === "emergency";  // SOS or fall: never replaced by a reminder, long vibration
   event.waitUntil(self.registration.showNotification(data.title, {
     body: data.body,
     icon: "icon-192.png",
     badge: "icon-192.png",
-    tag: "reminder",            // a new reminder replaces the old notification...
+    tag: emergency ? `emergency-${Date.now()}` : (data.kind || "reminder"),  // a new reminder replaces the old one...
     renotify: true,             // ...but still rings and vibrates again
     requireInteraction: true,   // stays on screen until tapped
-    vibrate: [400, 150, 400, 150, 400],
+    vibrate: emergency ? [800, 200, 800, 200, 800, 200, 800, 200, 800] : [400, 150, 400, 150, 400],
     data: { url: data.url },
   }));
 });

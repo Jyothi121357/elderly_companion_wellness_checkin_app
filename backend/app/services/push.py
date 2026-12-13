@@ -49,21 +49,24 @@ def save_subscription(db: Session, user_id: int, endpoint: str, p256dh: str, aut
     db.commit()
 
 
-def send_to_user(db: Session, user_id: int | None, title: str, body: str, url: str = "/app/#/elder") -> int:
-    """Send a notification to every device of this user. Returns how many were delivered."""
+def send_to_user(db: Session, user_id: int | None, title: str, body: str, url: str = "/app/#/elder",
+                 kind: str = "reminder") -> int:
+    """Send a notification to every device of this user. Returns how many were delivered.
+    kind "emergency" (SOS / fall) vibrates longer and doesn't replace reminder notifications."""
     if user_id is None:
         return 0
     subs = db.scalars(select(PushSubscription).where(PushSubscription.user_id == user_id)).all()
     if not subs:
         return 0
     vapid = _vapid(db)
-    payload = json.dumps({"title": title, "body": body, "url": url})
+    payload = json.dumps({"title": title, "body": body, "url": url, "kind": kind})
     sent = 0
     for sub in subs:
         try:
             webpush({"endpoint": sub.endpoint, "keys": {"p256dh": sub.p256dh, "auth": sub.auth}},
                     payload, vapid_private_key=vapid,
-                    vapid_claims={"sub": get_settings().push_contact}, ttl=600)
+                    vapid_claims={"sub": get_settings().push_contact}, ttl=600,
+                    headers={"Urgency": "high"} if kind == "emergency" else None)
             sent += 1
         except WebPushException as exc:
             status = getattr(exc.response, "status_code", None)

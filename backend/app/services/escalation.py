@@ -19,8 +19,10 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
-from app.models import Alert, AlertStatus, AlertType, CheckIn, Elder, utcnow
+from app.models import (Alert, AlertEvent, AlertStatus, AlertType, CareLink, CheckIn, Elder, User, UserRole,
+                        utcnow)
 from app.services import notifications as n
+from app.services import push
 
 logger = logging.getLogger("escalation")
 
@@ -117,8 +119,53 @@ def raise_emergency(db: Session, elder: Elder, alert_type: AlertType,
     db.flush()
     for contact in elder.contacts:
         n.notify_contact(db, alert, contact, message, every_channel=True)  # emergency: email AND SMS etc.
+    what = "pressed SOS" if alert_type == AlertType.sos else "may have fallen and didn't answer"
+    tell_family(db, alert, elder, message, f"🚨 {elder.name} {what}", "Open the app to see where they are and call them.")
     alert.escalation_level = len(elder.contacts)
     alert.last_escalated_at = utcnow()
+    db.commit()
+    db.refresh(alert)
+    return alert
+
+
+def family_accounts(db: Session, elder: Elder) -> list[User]:
+    """Family members who use the app for this elder."""
+    return list(db.scalars(select(User).join(CareLink, CareLink.user_id == User.id).where(
+        CareLink.elder_id == elder.id, User.role == UserRole.family)))
+
+
+def tell_family(db: Session, alert: Alert, elder: Elder, message: str, title: str, short: str,
+                kind: str = "emergency") -> None:
+    """Emergencies also reach every family member who uses the app, even if they aren't on the
+    caregiver list or have no email saved there: by email (unless already sent) and as a phone or
+    laptop notification. Every attempt is logged with the alert."""
+    emailed = {c.email.lower() for c in elder.contacts if c.email}
+    for user in family_accounts(db, elder):
+        if user.email and user.email.lower() not in emailed:
+            n.notify(db, alert, message, [("email", user.email)], every_channel=True)
+            emailed.add(user.email.lower())
+        try:
+            sent = push.send_to_user(db, user.id, title, short, url="/app/#/family", kind=kind)
+            detail = f"{sent} device(s)" if sent else "no device has notifications turned on"
+        except Exception as exc:
+            sent, detail = 0, f"error: {exc}"
+        db.add(AlertEvent(alert_id=alert.id, channel="push", recipient=user.email or user.phone or str(user.id),
+                          message=title, success=sent > 0, detail=detail))
+
+
+def cancel_emergency(db: Session, alert: Alert, elder: Elder) -> Alert:
+    """The elder pressed "I'm safe" after an SOS or fall alert: close it and tell everyone."""
+    alert.status = AlertStatus.resolved
+    alert.resolved_at = utcnow()
+    alert.resolution_note = f"Cancelled by {elder.name}: they said they're safe"
+    when = elder_local_now(elder, alert.created_at).strftime("%I:%M %p").lstrip("0")
+    what = "SOS" if alert.type == AlertType.sos else "fall alert"
+    message = f"✅ {elder.name} says they're safe. The {what} at {when} was cancelled from their phone."
+    for contact in elder.contacts:
+        if contact.email:
+            n.notify(db, alert, message, [("email", contact.email)], contact)
+    tell_family(db, alert, elder, message, f"✅ {elder.name} is safe", f"The {what} at {when} was cancelled.",
+                kind="update")
     db.commit()
     db.refresh(alert)
     return alert
