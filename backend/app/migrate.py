@@ -60,22 +60,33 @@ DATA_FIXES = [
 ]
 
 
+# Any number; it names the lock that lets only one server run the upgrade at a time.
+MIGRATION_LOCK = 724501
+
+
 def upgrade_database(engine: Engine) -> list[str]:
-    """Create missing tables, then add missing columns. Returns what was added."""
-    Base.metadata.create_all(bind=engine)
+    """Create missing tables, then add missing columns. Returns what was added.
+
+    On Vercel several copies of the app can start at the same moment. On Postgres they take turns
+    (a database lock), and every change is written so that running it twice is harmless.
+    """
     added = []
     dialect = engine.dialect.name
-    inspector = inspect(engine)
     with engine.begin() as conn:
         if dialect == "postgresql":
+            conn.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": MIGRATION_LOCK})
+        Base.metadata.create_all(bind=conn)
+        if dialect == "postgresql":
             _add_missing_enum_values(conn, engine)
+        inspector = inspect(conn)
         for table in Base.metadata.sorted_tables:
             existing = {c["name"] for c in inspector.get_columns(table.name)}
             for column in table.columns:
                 if column.name in existing:
                     continue
                 col_type = column.type.compile(dialect=engine.dialect)
-                sql = f'ALTER TABLE "{table.name}" ADD COLUMN "{column.name}" {col_type}'
+                if_missing = " IF NOT EXISTS" if dialect == "postgresql" else ""
+                sql = f'ALTER TABLE "{table.name}" ADD COLUMN{if_missing} "{column.name}" {col_type}'
                 default = _default_sql(column, dialect)
                 if default is not None:
                     sql += f" DEFAULT {default}"

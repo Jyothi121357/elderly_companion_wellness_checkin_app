@@ -29,7 +29,11 @@ async def lifespan(app: FastAPI):
         if settings.otp_dev_mode:
             raise RuntimeError("OTP_DEV_MODE must be false in production")
     # Creates new tables and adds new columns, keeping existing data (see app/migrate.py)
-    upgrade_database(engine)
+    try:
+        upgrade_database(engine)
+    except Exception:  # e.g. a brief database hiccup: try once more before giving up
+        logging.getLogger("migrate").exception("Database upgrade failed; trying again")
+        upgrade_database(engine)
     if settings.scheduler_enabled:
         start_scheduler()
     yield

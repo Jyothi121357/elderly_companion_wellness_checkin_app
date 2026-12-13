@@ -21,17 +21,17 @@ from app.models import LoginPhoto, ServerKey, utcnow
 logger = logging.getLogger("photos")
 
 SCENES = [
-    "an Indian grandmother in her 70s in a simple cotton saree, smiling while looking at her phone at home",
-    "an Indian grandfather in his 70s drinking tea on a sunny balcony with potted plants, smiling",
-    "an elderly Indian couple sitting together on a sofa at home, laughing softly",
-    "an Indian grandmother on a video call with her daughter on a tablet, both smiling",
-    "an Indian grandfather reading the newspaper on a veranda in the morning, relaxed",
-    "an Indian grandmother watering tulsi and flower pots in her courtyard, peaceful",
-    "an elderly Indian woman and her adult son sharing a meal at the dining table, happy",
-    "an Indian grandfather taking a slow morning walk in a green Bengaluru park",
+    "a 75-year-old Indian grandmother with grey hair and a simple cotton saree, smiling while looking at her phone at home",
+    "a 78-year-old Indian grandfather with white hair and glasses drinking tea on a sunny balcony with potted plants",
+    "an Indian couple in their late 70s with grey hair sitting together on a sofa at home, laughing softly",
+    "a 75-year-old Indian grandmother with grey hair on a video call with her adult daughter on a tablet, both smiling",
+    "an 80-year-old Indian grandfather with white hair reading the newspaper on a veranda in the morning",
+    "a 75-year-old Indian grandmother with grey hair watering tulsi and flower pots in her courtyard",
+    "a 76-year-old Indian woman with grey hair sharing a meal with her adult son at the dining table, happy",
+    "a 78-year-old Indian grandfather with white hair and a walking stick on a slow morning walk in a green park",
 ]
-STYLE = ("warm realistic photo, soft natural light, cosy Indian home, gentle and dignified, "
-         "no text, no watermark, no logos")
+STYLE = ("senior citizen, visible wrinkles, photorealistic portrait photo, sharp focus, high detail, "
+         "soft natural light, warm and dignified, no text, no watermark, no logos")
 KEEP = 5  # pictures kept in the database
 LOCK = "login_photo_lock"
 LOCK_SECONDS = 90  # a stuck attempt stops blocking new ones after this long
